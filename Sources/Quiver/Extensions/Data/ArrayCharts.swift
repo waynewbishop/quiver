@@ -893,29 +893,12 @@ public extension Array where Element == [Double] {
     private func pearsonCorrelation(_ x: [Double], _ y: [Double]) -> Double {
         guard x.count == y.count && !x.isEmpty else { return 0.0 }
 
-        let n = Double(x.count)
-        let meanX = x.reduce(0, +) / n
-        let meanY = y.reduce(0, +) / n
-
-        var numerator = 0.0
-        var denomX = 0.0
-        var denomY = 0.0
-
-        for i in 0..<x.count {
-            let diffX = x[i] - meanX
-            let diffY = y[i] - meanY
-            numerator += diffX * diffY
-            denomX += diffX * diffX
-            denomY += diffY * diffY
-        }
-
         // Constant column → undefined correlation, returned as NaN.
         // Returning 0.0 would conflate "no linear relationship" with
         // "correlation undefined" — two different mathematical statements.
         // Matches the convention in pandas (`df.corr()`) and NumPy (`np.corrcoef`).
-        guard denomX > 0 && denomY > 0 else { return .nan }
-
-        return numerator / Foundation.sqrt(denomX * denomY)
+        // The shared implementation rescales internally, so it stays correct at any magnitude.
+        return x.correlation(with: y) ?? .nan
     }
 
     /// Computes a correlation matrix and flattens it into labeled tuples for heatmap rendering.

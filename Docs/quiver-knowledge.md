@@ -57,7 +57,7 @@ let run2 = KMeans.fit(data: points, k: 3, seed: 42)
 run1 == run2  // true
 ```
 
-Models: `KMeans`, `KNearestNeighbors`, `KNearestNeighborsRegressor`, `GaussianNaiveBayes`, `BernoulliNaiveBayes`, `LinearRegression`, `GradientDescent`, `Ridge`, `LogisticRegression`, `ResidualModel`, `PCA`, `TrueEffortScore`. Data: `Panel`, `Panel.Row`. Result types: `ConfusionMatrix`, `Classification`, `Cluster`, `FeatureScaler`, `ClassStats`, `TESResult`, `HypothesisTest`. Supporting types: `DistanceMetric`, `VoteWeight`, `Fraction`, `MatrixError`, `GradientDescentError`, `TESError`.
+Models: `KMeans`, `KNearestNeighbors`, `KNearestNeighborsRegressor`, `GaussianNaiveBayes`, `BernoulliNaiveBayes`, `LinearRegression`, `GradientDescent`, `Ridge`, `LogisticRegression`, `ResidualModel`, `PCA`, `TrueEffortScore`. Data: `Panel`, `Panel.Row`. Result types: `ConfusionMatrix`, `Classification`, `Cluster`, `FeatureScaler`, `ClassStats`, `TESResult`, `HypothesisTest`. Supporting types: `DistanceMetric`, `VoteWeight`, `PValueAdjustment`, `Fraction`, `MatrixError`, `GradientDescentError`, `TESError`.
 
 ---
 
@@ -448,6 +448,24 @@ let after  = [90.0, 75.0, 96.0, 85.0, 89.0, 80.0, 88.0, 94.0]
 after.pairedTTest(against: before, alternative: .greater)
 // HypothesisTest: paired t-test, t = 3.989, df = 7, p = 0.0026
 
+// Pearson correlation test: is the correlation of two arrays distinguishable from zero?
+let hoursStudied = [2.0, 3.5, 4.0, 5.5, 6.0, 7.5, 8.0, 9.5]
+let examScore    = [52.0, 58.0, 55.0, 66.0, 63.0, 74.0, 70.0, 81.0]
+hoursStudied.correlationTest(with: examScore)
+// HypothesisTest: Pearson correlation test, t = 8.849, df = 6, p = 0.0001
+
+// Spearman rank correlation: ties share average ranks; robust to outliers and long tails
+let first  = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]
+let second = [2.0, 1.0, 4.0, 3.0, 7.0, 8.0, 6.0, 5.0]
+first.spearmanCorrelation(with: second)   // ≈ 0.7381
+first.spearmanTest(with: second)
+// HypothesisTest: Spearman correlation test, t = 2.680, df = 6, p = 0.0366
+
+// Cohen's d: effect size in standard deviations
+oldRoute.cohensD(against: newRoute)       // ≈ -3.429, pooled SD, sign as in welchTTest
+after.pairedCohensD(against: before)      // ≈ 1.410, mean difference / SD of differences
+sessionSeconds.cohensD(againstMean: 240.0) // ≈ 1.447
+
 // One-way ANOVA: one array per group
 let groups = [[23.0, 25.0, 21.0, 24.0, 26.0],
               [30.0, 28.0, 31.0, 29.0, 27.0],
@@ -484,11 +502,27 @@ if let table = ContingencyTable(
 }
 ```
 
-Direction: for `welchTTest`, `pairedTTest` and the two-sample `proportionTest`, the alternative describes `self` relative to `other`. `.greater` means `self` is larger. The chi-squared tests and `oneWayANOVA()` measure departure in one direction only, so their `alternative` is `nil`.
+```swift
+// Fisher's exact test on a 2x2 ContingencyTable: exact, so safe with small or zero cells.
+// The statistic X is the top-left count; matches SciPy fisher_exact.
+let small = ContingencyTable(
+    rowLabels: ["Treated", "Untreated"], columnLabels: ["Improved", "No change"],
+    counts: [[8, 2], [1, 5]]
+)
+small?.fisherExactTest()
+// HypothesisTest: Fisher exact test, X = 8.000, p = 0.0350
 
-Failure modes (all return `nil`, never trap): fewer than two observations; every value identical (no standard error, no within-group variance); a non-finite value; mismatched lengths for `pairedTTest`; a hypothesized proportion outside `(0, 1)`; a chi-squared table with fewer than two rows or columns or a zero margin; `expectedProportions` that do not match the counts or do not sum to 1. The chi-squared and proportion approximations are reliable when expected counts are at least about 5 (chi-squared) or both successes and failures reach about 10 (proportions); the library does not enforce that, so check it.
+// Multiple-testing correction on plain p-values (any source), returned in the original order
+let pValues = [0.01, 0.04, 0.03, 0.005, 0.2, 0.8]
+pValues.adjustedPValues(method: .holm)               // ≈ [0.05, 0.12, 0.12, 0.03, 0.4, 0.8]
+pValues.adjustedPValues(method: .benjaminiHochberg)  // ≈ [0.03, 0.06, 0.06, 0.03, 0.24, 0.8]
+```
 
-P-values are read from the lower tail (`2·P(T ≤ -|t|)`), the chi-squared upper tail uses the regularized upper incomplete gamma function directly, and the F upper tail uses the complementary incomplete beta, so very small p-values keep their relative precision instead of rounding to zero. Verified against reference implementations to better than 1e-9 in `Tests/QuiverTests/HypothesisTestTests.swift` and `FDistributionTests.swift`.
+Direction: for `welchTTest`, `pairedTTest` and the two-sample `proportionTest`, the alternative describes `self` relative to `other`. `.greater` means `self` is larger. For `correlationTest(with:)` the alternative describes the correlation itself: `.greater` means positive, `.less` means negative, and swapping the two arrays gives the same result. `correlationTest(with:)` tests Pearson's r: it assumes a roughly linear relationship and is sensitive to outliers and heavy skew, so use `spearmanTest(with:)` for data with outliers, a long tail, or only an ordering. Both are t approximations on `n - 2` degrees of freedom, as in SciPy. The chi-squared tests and `oneWayANOVA()` measure departure in one direction only, so their `alternative` is `nil`.
+
+Failure modes (all return `nil`, never trap): fewer than two observations; every value identical (no standard error, no within-group variance); a non-finite value; mismatched lengths for `pairedTTest` and `correlationTest`; fewer than three pairs, or a correlation of exactly 1 or -1, for `correlationTest` and `spearmanTest`; a table that is not 2×2 or has an empty margin, for `fisherExactTest`; an empty array or a value outside `[0, 1]`, for `adjustedPValues`; cohensD on fewer than two values or no variation; a hypothesized proportion outside `(0, 1)`; a chi-squared table with fewer than two rows or columns or a zero margin; `expectedProportions` that do not match the counts or do not sum to 1. The chi-squared and proportion approximations are reliable when expected counts are at least about 5 (chi-squared) or both successes and failures reach about 10 (proportions); the library does not enforce that, so check it.
+
+P-values are read from the lower tail (`2·P(T ≤ -|t|)`), the chi-squared upper tail uses the regularized upper incomplete gamma function directly, and the F upper tail uses the complementary incomplete beta, so very small p-values keep their relative precision instead of rounding to zero. The Pearson, Spearman and Fisher tests are checked against SciPy's `pearsonr`, `spearmanr` and `fisher_exact`, and the adjustments against `false_discovery_control`. Verified against reference implementations to better than 1e-9 in `Tests/QuiverTests/HypothesisTestTests.swift` and `FDistributionTests.swift`.
 
 ## Inferential Output Types
 
@@ -528,8 +562,8 @@ Returned by `LinearRegression.summary(features:targets:confidenceLevel:)`. Throw
 
 Returned by every test in Hypothesis Tests and Confidence Intervals. Fields:
 
-- `kind: HypothesisTest.Kind` — `.oneSampleT`, `.welchT`, `.pairedT`, `.oneProportion`, `.twoProportion`, `.chiSquaredIndependence`, `.chiSquaredGoodnessOfFit`, `.oneWayANOVA`
-- `statistic: Double` — `t`, `z`, `χ²` or `F`, depending on `kind`
+- `kind: HypothesisTest.Kind` — `.oneSampleT`, `.welchT`, `.pairedT`, `.oneProportion`, `.twoProportion`, `.chiSquaredIndependence`, `.chiSquaredGoodnessOfFit`, `.oneWayANOVA`, `.pearsonCorrelationT`, `.spearmanT`, `.fisherExact`
+- `statistic: Double` — `t`, `z`, `χ²` or `F`, depending on `kind`; for `.fisherExact` it is `X`, the top-left count
 - `degreesOfFreedom: Double?` — `nil` for the proportion tests; the numerator degrees of freedom for ANOVA; non-integer for Welch
 - `denominatorDegreesOfFreedom: Double?` — ANOVA only
 - `pValue: Double`

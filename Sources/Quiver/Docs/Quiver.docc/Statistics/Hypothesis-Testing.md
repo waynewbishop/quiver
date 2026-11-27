@@ -77,6 +77,50 @@ print(result)
 
 The same call compares two models. Score each on the same cross-validation folds, put the scores in two arrays, and the paired test says whether one model's advantage is larger than fold-to-fold noise.
 
+### Testing a correlation
+
+The `correlation(with:)` method reports how strongly two arrays move together, but not whether a value that size could be chance. In a small sample it often could. `correlationTest(with:)` asks whether the correlation is distinguishable from zero. Eight students, with the hours each studied and the score each earned:
+
+```swift
+import Quiver
+
+let hoursStudied = [2.0, 3.5, 4.0, 5.5, 6.0, 7.5, 8.0, 9.5]
+let examScore    = [52.0, 58.0, 55.0, 66.0, 63.0, 74.0, 70.0, 81.0]
+
+hoursStudied.correlation(with: examScore)   // ≈ 0.9638
+
+if let result = hoursStudied.correlationTest(with: examScore) {
+    print(result)
+    // HypothesisTest: Pearson correlation test, t = 8.849, df = 6, p = 0.0001
+}
+```
+
+The statistic is `t = r · √((n - 2) / (1 - r²))`, with `n - 2` degrees of freedom because the two means are estimated from the data. Unlike the group comparisons, the alternative describes the correlation itself: `.greater` asks whether it is positive and `.less` whether it is negative. Swapping the two arrays gives the same result.
+
+> Note: A significant correlation says the relationship is unlikely to be chance. It does not say the relationship is large, and it says nothing about cause. A correlation of `0.2` can be significant in a big sample and still explain only four percent of the variation.
+
+> Important: This is a test of Pearson's r, so it assumes the relationship is roughly linear and is sensitive to outliers and heavy skew. When the data has outliers, a long tail, or only an ordering, use the rank-based test described next.
+
+### Testing a correlation on ranks
+
+Pearson's r looks for a straight line, and a single extreme value can distort it. `spearmanTest(with:)` replaces each array with its ranks first, with tied values sharing their average rank, so it detects any steadily rising or falling relationship and one outlier counts no more than any other value. It suits ratings, response times with a long tail, and expression levels. The coefficient itself is `spearmanCorrelation(with:)`.
+
+```swift
+import Quiver
+
+let first  = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]
+let second = [2.0, 1.0, 4.0, 3.0, 7.0, 8.0, 6.0, 5.0]
+
+first.spearmanCorrelation(with: second)   // ≈ 0.7381
+
+if let result = first.spearmanTest(with: second) {
+    print(result)
+    // HypothesisTest: Spearman correlation test, t = 2.680, df = 6, p = 0.0366
+}
+```
+
+The p-value uses the same t approximation as SciPy's `spearmanr`, so it is least exact for very small samples. A perfect rank correlation returns `nil`, because the statistic is infinite.
+
 ### Comparing more than two groups
 
 With three or more groups, running every pair of t-tests inflates the false-alarm rate. The **analysis of variance** asks one question instead: do the group means differ by more than the scatter inside the groups would explain? We pass one array per group to `oneWayANOVA()`.
@@ -146,6 +190,26 @@ if let table = ContingencyTable(
 
 Both forms are reliable when every expected count is at least about five, and neither applies a continuity correction. A small p-value says the variables are associated, not how strongly or in which direction the cause runs.
 
+### Testing a small table exactly
+
+The chi-squared test relies on an approximation that is unreliable when counts are small, and a table with a zero cell breaks it. `fisherExactTest()` avoids the approximation. With the row and column totals fixed, it computes the probability of the observed 2×2 table and of every table no more likely, from the hypergeometric distribution. Ten animals, eight of the treated and one of the untreated improving:
+
+```swift
+import Quiver
+
+let table = ContingencyTable(
+    rowLabels: ["Treated", "Untreated"], columnLabels: ["Improved", "No change"],
+    counts: [[8, 2], [1, 5]]
+)
+
+if let result = table?.fisherExactTest() {
+    print(result)
+    // HypothesisTest: Fisher exact test, X = 8.000, p = 0.0350
+}
+```
+
+The statistic `X` is the count in the top-left cell. The alternative describes that cell: `.greater` asks whether it is larger than the totals predict. The same call suits a presence-or-absence count in a gene set, where the table is small and some cells are zero.
+
 ### Reporting an effect as well as a p-value
 
 A p-value reports whether a difference is distinguishable from none. It does not report how large the difference is. Pairing a test with an interval answers both questions, and `confidenceInterval(level:)` gives a t-based interval for a mean:
@@ -166,9 +230,42 @@ The baseline of `240` lies outside this interval, which is the interval's way of
 
 > Note: A 95% interval describes the procedure, not any one interval. Over many repeated samples, about 95% of the intervals built this way would contain the true mean. It is not a 95% chance that the mean lies inside the interval we computed.
 
+### Measuring the size of a difference
+
+A p-value says a difference is distinguishable from none, and an interval says how large it plausibly is in the original units. **Cohen's d** says how large it is in standard deviations, which makes effects comparable across measures. `cohensD(against:)` compares two independent samples with their pooled standard deviation, `pairedCohensD(against:)` works on matched measurements, and `cohensD(againstMean:)` compares one sample with a target.
+
+```swift
+import Quiver
+
+let oldRoute = [27.1, 22.4, 25.3, 24.8, 26.0, 23.9, 25.5, 24.1]
+let newRoute = [29.0, 31.2, 27.8, 30.5, 28.9, 32.1, 29.7]
+
+oldRoute.cohensD(against: newRoute)   // ≈ -3.429
+```
+
+The sign follows `welchTTest(against:)`, so a negative value means the first array's mean is lower. A common reading treats `0.2` as small, `0.5` as medium and `0.8` as large, though the right threshold depends on the field. For one sample or matched pairs, the t statistic equals `d × √n`, so d is the test result with the sample size taken out.
+
+### Running many tests
+
+Run enough tests and some will fall below `0.05` by chance alone, so a raw p-value stops meaning what it says. A screen of thousands of genes, or one outcome measured across many conditions, needs an adjustment. `adjustedPValues(method:)` takes a plain array of p-values, from Quiver or anywhere else, and returns them in the same order:
+
+```swift
+import Quiver
+
+let pValues = [0.01, 0.04, 0.03, 0.005, 0.2, 0.8]
+
+pValues.adjustedPValues(method: .holm)
+// ≈ [0.05, 0.12, 0.12, 0.03, 0.4, 0.8]
+
+pValues.adjustedPValues(method: .benjaminiHochberg)
+// ≈ [0.03, 0.06, 0.06, 0.03, 0.24, 0.8]
+```
+
+Holm's method controls the chance of making any false discovery, so it is the safer default when a single false positive is costly. Benjamini-Hochberg controls the expected share of discoveries that are false, which gives more power when there are many tests and some false positives are acceptable. Compare the adjusted values with the usual `0.05`. Neither method makes a weak result strong: an adjusted value is never below the raw one.
+
 ### When a test returns nil
 
-Each test returns `nil` instead of an unreliable number. That happens for fewer than two observations, for data with no variation at all, for values that are not finite, for paired arrays of different lengths, for a hypothesized proportion outside `(0, 1)`, and for a table with an empty row or column. We unwrap the result the same way we unwrap `mean()`, so a degenerate input becomes a branch in our code rather than a silent `NaN`.
+Each test returns `nil` instead of an unreliable number. That happens for fewer than two observations, for data with no variation at all, for values that are not finite, for paired arrays of different lengths, for a correlation test on fewer than three pairs or on a perfect correlation, for a Fisher test on a table that is not 2×2 or has an empty margin, for adjusted p-values outside `[0, 1]`, for a hypothesized proportion outside `(0, 1)`, and for a table with an empty row or column. We unwrap the result the same way we unwrap `mean()`, so a degenerate input becomes a branch in our code rather than a silent `NaN`.
 
 > Experiment: **The Quiver Notebook** is the right place to watch a p-value respond to the data. Run `tTest(against:)` on the session times with the baseline set to `242`, `245`, `248`, and `250`, and watch the p-value climb past `0.05` somewhere near `245`. Then change one session time to `300` and see how a single outlier moves both the statistic and the interval. See <doc:Quiver-Notebook>.
 
@@ -179,13 +276,26 @@ Each test returns `nil` instead of an unreliable number. That happens for fewer 
 - ``Swift/Array/tTest(against:alternative:)``
 - ``Swift/Array/welchTTest(against:alternative:)``
 - ``Swift/Array/pairedTTest(against:alternative:)``
+- ``Swift/Array/correlationTest(with:alternative:)``
+- ``Swift/Array/spearmanTest(with:alternative:)``
+- ``Swift/Array/spearmanCorrelation(with:)``
 - ``Swift/Array/oneWayANOVA()``
 
 ### Testing proportions and counts
 
-- ``Swift/Array/proportionTest(against:alternative:)``
+- ``Swift/Array/proportionTest(against:alternative:)-(Double,_)``
+- ``Swift/Array/proportionTest(against:alternative:)-([Bool],_)``
 - ``Swift/Array/chiSquaredTest(expectedProportions:)``
 - ``ContingencyTable/chiSquaredTest()``
+- ``ContingencyTable/fisherExactTest(alternative:)``
+
+### Effect sizes and many tests
+
+- ``Swift/Array/cohensD(against:)``
+- ``Swift/Array/cohensD(againstMean:)``
+- ``Swift/Array/pairedCohensD(against:)``
+- ``Swift/Array/adjustedPValues(method:)``
+- ``PValueAdjustment``
 
 ### Intervals and results
 

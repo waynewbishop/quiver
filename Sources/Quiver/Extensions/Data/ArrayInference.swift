@@ -142,6 +142,221 @@ public extension Array where Element == Double {
         )
     }
 
+    /// Tests whether the Pearson correlation between two samples differs from zero.
+    ///
+    /// The `correlation(with:)` method reports how strongly two arrays move together. This test
+    /// asks whether a correlation that size could plausibly be chance in a sample this small. The
+    /// statistic is `t = r · √((n - 2) / (1 - r²))` with `n - 2` degrees of freedom, and the
+    /// p-value comes from the t-distribution. The result matches SciPy's `pearsonr`.
+    ///
+    /// The alternative describes the correlation itself: `.greater` asks whether it is positive
+    /// and `.less` whether it is negative.
+    ///
+    /// Example:
+    /// ```swift
+    /// import Quiver
+    ///
+    /// let hoursStudied = [2.0, 3.5, 4.0, 5.5, 6.0, 7.5, 8.0, 9.5]
+    /// let examScore    = [52.0, 58.0, 55.0, 66.0, 63.0, 74.0, 70.0, 81.0]
+    ///
+    /// hoursStudied.correlation(with: examScore)  // ≈ 0.9638
+    ///
+    /// if let result = hoursStudied.correlationTest(with: examScore) {
+    ///     print(result)
+    ///     // HypothesisTest: Pearson correlation test, t = 8.849, df = 6, p = 0.0001
+    ///
+    ///     result.rejectsNullHypothesis()  // true
+    /// }
+    /// ```
+    ///
+    /// A significant correlation says the relationship is unlikely to be chance. It does not say
+    /// the relationship is large, or that one variable causes the other.
+    ///
+    /// This is a test of Pearson's r, so it assumes the relationship is roughly linear and is
+    /// sensitive to outliers and heavy skew. For counts or measurements with a long tail, the
+    /// rank-based `spearmanTest(with:alternative:)` is the better fit.
+    ///
+    /// - Parameters:
+    ///   - other: The second sample, with the same number of elements as this array.
+    ///   - alternative: The direction of the alternative hypothesis about the correlation.
+    ///     Defaults to `.twoSided`.
+    /// - Returns: The test result, or `nil` if the arrays differ in length, have fewer than three
+    ///   pairs, contain a value that is not finite, either has no variation, or the correlation
+    ///   is exactly 1 or -1.
+    func correlationTest(
+        with other: [Double],
+        alternative: HypothesisTest.Alternative = .twoSided
+    ) -> HypothesisTest? {
+        return _Inference.pearsonCorrelationT(first: self, second: other, alternative: alternative)
+    }
+
+    /// Returns the Spearman rank correlation between two samples.
+    ///
+    /// Each sample is replaced by its ranks, with tied values sharing their average rank, and the
+    /// Pearson correlation of the ranks is returned. Unlike `correlation(with:)`, it measures any
+    /// steadily rising or falling relationship, not only a straight line, and one extreme value
+    /// moves it no more than any other. The result matches SciPy's `spearmanr`.
+    ///
+    /// Example:
+    /// ```swift
+    /// import Quiver
+    ///
+    /// let first  = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]
+    /// let second = [2.0, 1.0, 4.0, 3.0, 7.0, 8.0, 6.0, 5.0]
+    ///
+    /// first.spearmanCorrelation(with: second)  // ≈ 0.7381
+    /// ```
+    ///
+    /// - Parameter other: The second sample, with the same number of elements as this array.
+    /// - Returns: The coefficient in `[-1, 1]`, or `nil` if the arrays differ in length, are empty,
+    ///   contain a value that is not finite, or either has no variation.
+    func spearmanCorrelation(with other: [Double]) -> Double? {
+        return _Inference.spearmanCoefficient(first: self, second: other)
+    }
+
+    /// Tests whether the Spearman rank correlation between two samples differs from zero.
+    ///
+    /// This is the rank-based counterpart of `correlationTest(with:alternative:)`. It suits data
+    /// with outliers, a long tail, or only an ordering, such as ratings. The statistic is
+    /// `t = ρ · √((n - 2) / (1 - ρ²))` on `n - 2` degrees of freedom, the same approximation
+    /// SciPy's `spearmanr` uses for its p-value, so it is least precise for very small samples.
+    ///
+    /// The alternative describes the correlation itself: `.greater` asks whether it is positive
+    /// and `.less` whether it is negative.
+    ///
+    /// Example:
+    /// ```swift
+    /// import Quiver
+    ///
+    /// let first  = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]
+    /// let second = [2.0, 1.0, 4.0, 3.0, 7.0, 8.0, 6.0, 5.0]
+    ///
+    /// if let result = first.spearmanTest(with: second) {
+    ///     print(result)
+    ///     // HypothesisTest: Spearman correlation test, t = 2.680, df = 6, p = 0.0366
+    /// }
+    /// ```
+    ///
+    /// - Parameters:
+    ///   - other: The second sample, with the same number of elements as this array.
+    ///   - alternative: The direction of the alternative hypothesis. Defaults to `.twoSided`.
+    /// - Returns: The test result, or `nil` if the arrays differ in length, have fewer than three
+    ///   pairs, contain a value that is not finite, either has no variation, or the rank
+    ///   correlation is exactly 1 or -1.
+    func spearmanTest(
+        with other: [Double],
+        alternative: HypothesisTest.Alternative = .twoSided
+    ) -> HypothesisTest? {
+        return _Inference.spearmanT(first: self, second: other, alternative: alternative)
+    }
+
+    /// Returns Cohen's d for the mean of this sample against a hypothesized value.
+    ///
+    /// Cohen's d expresses a difference in standard deviations, so it reports how large an effect
+    /// is where a p-value reports only whether it is distinguishable from none. Here it is
+    /// `(mean - hypothesizedMean) / standardDeviation`, using the sample standard deviation.
+    ///
+    /// Example:
+    /// ```swift
+    /// import Quiver
+    ///
+    /// let sessionSeconds = [245.0, 252.0, 238.0, 261.0, 247.0,
+    ///                       255.0, 249.0, 258.0, 244.0, 251.0]
+    ///
+    /// sessionSeconds.cohensD(againstMean: 240.0)  // ≈ 1.447
+    /// ```
+    ///
+    /// - Parameter hypothesizedMean: The value to compare the sample mean against.
+    /// - Returns: The standardized difference, or `nil` if the array has fewer than two elements,
+    ///   contains a value that is not finite, or has no variation.
+    func cohensD(againstMean hypothesizedMean: Double) -> Double? {
+        return _Inference.cohensDOneSample(sample: self, hypothesizedMean: hypothesizedMean)
+    }
+
+    /// Returns Cohen's d for two independent samples, using their pooled standard deviation.
+    ///
+    /// The result is `(mean1 - mean2) / pooledSD`, where the pooled variance weights each sample's
+    /// variance by its degrees of freedom. The sign follows `welchTTest(against:)`: a negative
+    /// value means this array's mean is below the other's. A common reading treats `0.2` as small,
+    /// `0.5` as medium and `0.8` as large, though the right threshold depends on the field.
+    ///
+    /// Example:
+    /// ```swift
+    /// import Quiver
+    ///
+    /// let oldRoute = [27.1, 22.4, 25.3, 24.8, 26.0, 23.9, 25.5, 24.1]
+    /// let newRoute = [29.0, 31.2, 27.8, 30.5, 28.9, 32.1, 29.7]
+    ///
+    /// oldRoute.cohensD(against: newRoute)  // ≈ -3.429
+    /// ```
+    ///
+    /// - Parameter other: The second sample.
+    /// - Returns: The standardized difference, or `nil` if either array has fewer than two elements,
+    ///   contains a value that is not finite, or neither array has any variation.
+    func cohensD(against other: [Double]) -> Double? {
+        return _Inference.cohensDTwoSample(first: self, second: other)
+    }
+
+    /// Returns Cohen's d for two matched measurements of the same subjects.
+    ///
+    /// Each element of this array is paired with the element of `other` at the same index. The
+    /// result is the mean of the differences divided by their standard deviation, which is the
+    /// effect size that goes with `pairedTTest(against:alternative:)`.
+    ///
+    /// Example:
+    /// ```swift
+    /// import Quiver
+    ///
+    /// let before = [88.0, 72.0, 95.0, 81.0, 90.0, 76.0, 84.0, 91.0]
+    /// let after  = [90.0, 75.0, 96.0, 85.0, 89.0, 80.0, 88.0, 94.0]
+    ///
+    /// after.pairedCohensD(against: before)  // ≈ 1.410
+    /// ```
+    ///
+    /// - Parameter other: The second measurement, with the same number of elements as this array.
+    /// - Returns: The standardized difference, or `nil` if the arrays differ in length, have fewer
+    ///   than two pairs, contain a value that is not finite, or the differences are all identical.
+    func pairedCohensD(against other: [Double]) -> Double? {
+        guard self.count == other.count else { return nil }
+        var differences = [Double]()
+        differences.reserveCapacity(self.count)
+        for index in 0..<self.count {
+            differences.append(self[index] - other[index])
+        }
+        return _Inference.cohensDOneSample(sample: differences, hypothesizedMean: 0.0)
+    }
+
+    /// Adjusts a list of p-values for the number of tests that produced them.
+    ///
+    /// Run enough tests and some will fall below `0.05` by chance alone, so a raw p-value stops
+    /// meaning what it says. This method returns adjusted p-values, in the original order, that
+    /// can be compared with the usual significance level. `.holm` controls the chance of any
+    /// false discovery and is the safer choice. `.benjaminiHochberg` controls the expected share
+    /// of discoveries that are false, which suits screens with thousands of tests. The values
+    /// match SciPy's `false_discovery_control` and statsmodels' `multipletests`.
+    ///
+    /// The p-values can come from any source, including tests outside Quiver.
+    ///
+    /// Example:
+    /// ```swift
+    /// import Quiver
+    ///
+    /// let pValues = [0.01, 0.04, 0.03, 0.005, 0.2, 0.8]
+    ///
+    /// pValues.adjustedPValues(method: .holm)
+    /// // ≈ [0.05, 0.12, 0.12, 0.03, 0.4, 0.8]
+    ///
+    /// pValues.adjustedPValues(method: .benjaminiHochberg)
+    /// // ≈ [0.03, 0.06, 0.06, 0.03, 0.24, 0.8]
+    /// ```
+    ///
+    /// - Parameter method: The adjustment to apply.
+    /// - Returns: The adjusted p-values, each in `[0, 1]`, or `nil` if the array is empty or
+    ///   contains a value outside `[0, 1]`.
+    func adjustedPValues(method: PValueAdjustment) -> [Double]? {
+        return _Inference.adjustPValues(self, method: method)
+    }
+
     /// Returns a t-based confidence interval for the population mean.
     ///
     /// The interval is `mean ± tCritical × standardError`, where `tCritical` is the t-distribution
@@ -375,4 +590,50 @@ public extension ContingencyTable {
     func chiSquaredTest() -> HypothesisTest? {
         return _Inference.chiSquaredIndependence(counts: counts)
     }
+
+    /// Runs Fisher's exact test on a 2×2 table.
+    ///
+    /// The chi-squared test relies on an approximation that fails when counts are small. Fisher's
+    /// test does not: with the margins fixed, it computes the exact probability of the observed
+    /// table and every table that is no more likely, from the hypergeometric distribution. It
+    /// suits small samples and tables with a zero cell. The p-values match SciPy's `fisher_exact`.
+    ///
+    /// The statistic on the result is the top-left count. The alternative describes that cell:
+    /// `.greater` asks whether it is larger than the margins predict, so the odds of the first
+    /// column are higher in the first row.
+    ///
+    /// Example:
+    /// ```swift
+    /// import Quiver
+    ///
+    /// // Does the treatment group improve more often than the control group?
+    /// let table = ContingencyTable(
+    ///     rowLabels: ["Treatment", "Control"], columnLabels: ["Improved", "No change"],
+    ///     counts: [[8, 2], [1, 5]]
+    /// )
+    ///
+    /// if let result = table?.fisherExactTest() {
+    ///     print(result)
+    ///     // HypothesisTest: Fisher exact test, X = 8.000, p = 0.0350
+    /// }
+    /// ```
+    ///
+    /// - Parameter alternative: The direction of the alternative hypothesis. Defaults to `.twoSided`.
+    /// - Returns: The test result, or `nil` if the table is not 2×2 or has a row or column that
+    ///   totals zero.
+    func fisherExactTest(alternative: HypothesisTest.Alternative = .twoSided) -> HypothesisTest? {
+        return _Inference.fisherExact(counts: counts, alternative: alternative)
+    }
+}
+
+// MARK: - Multiple-testing correction
+
+/// The method used to adjust a list of p-values for the number of tests that produced them.
+///
+/// Pass one to `adjustedPValues(method:)`.
+public enum PValueAdjustment: String, Equatable, Codable, Sendable {
+    /// Holm's step-down method, which controls the chance of making any false discovery.
+    case holm
+    /// The Benjamini-Hochberg procedure, which controls the expected share of false discoveries.
+    case benjaminiHochberg
 }

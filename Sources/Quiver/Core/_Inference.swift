@@ -111,6 +111,263 @@ internal enum _Inference {
         )
     }
 
+    // MARK: - Correlation tests
+
+    /// Runs a t-test of whether the Pearson correlation between two samples differs from zero.
+    ///
+    /// - Parameters:
+    ///   - first: The first sample.
+    ///   - second: The second sample, the same length as `first`.
+    ///   - alternative: The direction of the alternative hypothesis about the correlation.
+    /// - Returns: The test result, or `nil` for mismatched lengths, fewer than three pairs,
+    ///   a value that is not finite, no variation in either sample, or a perfect correlation.
+    static func pearsonCorrelationT(
+        first: [Double],
+        second: [Double],
+        alternative: HypothesisTest.Alternative
+    ) -> HypothesisTest? {
+        guard first.count == second.count, first.count >= 3 else { return nil }
+        guard first.allSatisfy({ $0.isFinite }), second.allSatisfy({ $0.isFinite }) else { return nil }
+        guard let correlation = first.correlation(with: second) else { return nil }
+        return correlationTTest(
+            coefficient: correlation, count: first.count,
+            alternative: alternative, kind: .pearsonCorrelationT
+        )
+    }
+
+    /// Runs a t-test of whether the Spearman rank correlation between two samples differs from zero.
+    ///
+    /// Each sample is replaced by its ranks, with tied values sharing their average rank, and the
+    /// Pearson machinery runs on the ranks. The p-value uses the same t approximation as SciPy's
+    /// `spearmanr`.
+    ///
+    /// - Returns: The test result, or `nil` for mismatched lengths, fewer than three pairs, a
+    ///   value that is not finite, no variation in either sample, or a perfect rank correlation.
+    static func spearmanT(
+        first: [Double],
+        second: [Double],
+        alternative: HypothesisTest.Alternative
+    ) -> HypothesisTest? {
+        guard first.count == second.count, first.count >= 3 else { return nil }
+        guard let coefficient = spearmanCoefficient(first: first, second: second) else { return nil }
+        return correlationTTest(
+            coefficient: coefficient, count: first.count,
+            alternative: alternative, kind: .spearmanT
+        )
+    }
+
+    /// Returns the Spearman rank correlation: the Pearson correlation of the two rank vectors.
+    ///
+    /// - Returns: The coefficient in `[-1, 1]`, or `nil` for mismatched or empty input, a value
+    ///   that is not finite, or no variation in either sample.
+    static func spearmanCoefficient(first: [Double], second: [Double]) -> Double? {
+        guard first.count == second.count, !first.isEmpty else { return nil }
+        guard first.allSatisfy({ $0.isFinite }), second.allSatisfy({ $0.isFinite }) else { return nil }
+        return averageRanks(first).correlation(with: averageRanks(second))
+    }
+
+    /// Returns the rank of each value, from 1 for the smallest, with ties sharing their average rank.
+    ///
+    /// - Parameter values: The observations. Must be finite.
+    /// - Returns: One rank per value, in the original order.
+    static func averageRanks(_ values: [Double]) -> [Double] {
+        let order = values.indices.sorted { values[$0] < values[$1] }
+        var ranks = [Double](repeating: 0.0, count: values.count)
+        var start = 0
+        while start < order.count {
+            var end = start
+            while end + 1 < order.count && values[order[end + 1]] == values[order[start]] {
+                end += 1
+            }
+            // Positions start...end hold equal values, so each gets the mean of ranks start+1...end+1.
+            let shared = Double(start + end + 2) / 2.0
+            for position in start...end {
+                ranks[order[position]] = shared
+            }
+            start = end + 1
+        }
+        return ranks
+    }
+
+    /// Converts a correlation coefficient into a t-test result on `count - 2` degrees of freedom.
+    ///
+    /// The statistic is `t = r · √((n - 2) / (1 - r²))`. Its sign follows the sign of `r`, so
+    /// `.greater` asks whether the correlation is positive and `.less` whether it is negative.
+    static func correlationTTest(
+        coefficient: Double,
+        count: Int,
+        alternative: HypothesisTest.Alternative,
+        kind: HypothesisTest.Kind
+    ) -> HypothesisTest? {
+        guard count >= 3, coefficient.isFinite else { return nil }
+
+        // A perfect correlation makes the denominator zero and the statistic infinite.
+        let remaining = 1.0 - coefficient * coefficient
+        guard remaining > 0.0 else { return nil }
+
+        let degrees = Double(count - 2)
+        let statistic = coefficient * (degrees / remaining).squareRoot()
+        guard let pValue = symmetricPValue(
+            statistic: statistic, alternative: alternative, degrees: degrees, distribution: .t
+        ) else {
+            return nil
+        }
+        return HypothesisTest(
+            kind: kind, statistic: statistic, degreesOfFreedom: degrees,
+            pValue: pValue, alternative: alternative
+        )
+    }
+
+    // MARK: - Fisher exact test
+
+    /// Runs Fisher's exact test on a 2×2 table of counts.
+    ///
+    /// With the margins fixed, the top-left count follows a hypergeometric distribution under the
+    /// null hypothesis. The one-sided p-values sum one tail of that distribution. The two-sided
+    /// p-value sums every outcome that is no more likely than the observed one, with the same
+    /// small tolerance SciPy uses, so equally likely outcomes count.
+    ///
+    /// - Parameters:
+    ///   - counts: A 2×2 table, one inner array per row. No count may be negative and no row or
+    ///     column may total zero.
+    ///   - alternative: `.greater` tests whether the top-left count is larger than chance predicts.
+    /// - Returns: The test result with the top-left count as its statistic, or `nil` for any
+    ///   other shape, a negative count or an empty margin.
+    static func fisherExact(
+        counts: [[Int]],
+        alternative: HypothesisTest.Alternative
+    ) -> HypothesisTest? {
+        guard counts.count == 2, counts.allSatisfy({ $0.count == 2 }) else { return nil }
+        guard counts.allSatisfy({ $0.allSatisfy { $0 >= 0 } }) else { return nil }
+        let topLeft = counts[0][0]
+        let firstRow = counts[0][0] + counts[0][1]
+        let secondRow = counts[1][0] + counts[1][1]
+        let firstColumn = counts[0][0] + counts[1][0]
+        let secondColumn = counts[0][1] + counts[1][1]
+        let total = firstRow + secondRow
+        guard firstRow > 0, secondRow > 0, firstColumn > 0, secondColumn > 0 else { return nil }
+
+        // The top-left count can only take values the margins allow.
+        let lowest = Swift.max(0, firstRow + firstColumn - total)
+        let highest = Swift.min(firstRow, firstColumn)
+        let logProbabilities = (lowest...highest).map {
+            logHypergeometric(
+                value: $0, firstRow: firstRow, firstColumn: firstColumn, total: total
+            )
+        }
+        let observed = logProbabilities[topLeft - lowest]
+
+        var pValue = 0.0
+        for (offset, logProbability) in logProbabilities.enumerated() {
+            let value = lowest + offset
+            switch alternative {
+            case .greater where value >= topLeft: pValue += Foundation.exp(logProbability)
+            case .less where value <= topLeft: pValue += Foundation.exp(logProbability)
+            case .twoSided where logProbability <= observed + 1e-7: pValue += Foundation.exp(logProbability)
+            default: break
+            }
+        }
+        return HypothesisTest(
+            kind: .fisherExact, statistic: Double(topLeft), degreesOfFreedom: nil,
+            pValue: Swift.min(1.0, pValue), alternative: alternative
+        )
+    }
+
+    /// Returns the natural log of the hypergeometric probability of `value` in the top-left cell.
+    ///
+    /// The probability is `C(firstColumn, value) · C(total - firstColumn, firstRow - value) / C(total, firstRow)`,
+    /// evaluated in log space so large tables do not overflow.
+    private static func logHypergeometric(
+        value: Int, firstRow: Int, firstColumn: Int, total: Int
+    ) -> Double {
+        return logChoose(firstColumn, value)
+            + logChoose(total - firstColumn, firstRow - value)
+            - logChoose(total, firstRow)
+    }
+
+    /// Returns the natural log of the binomial coefficient `n choose k`.
+    private static func logChoose(_ n: Int, _ k: Int) -> Double {
+        return Foundation.lgamma(Double(n) + 1.0)
+            - Foundation.lgamma(Double(k) + 1.0)
+            - Foundation.lgamma(Double(n - k) + 1.0)
+    }
+
+    // MARK: - Multiple-testing correction
+
+    /// Adjusts a list of p-values for the number of tests run.
+    ///
+    /// Holm's step-down method multiplies the smallest p-value by `m`, the next by `m - 1`, and
+    /// so on, then keeps the adjusted values from decreasing. It controls the chance of any false
+    /// discovery. Benjamini-Hochberg multiplies the value at rank `i` by `m / i` and keeps the
+    /// adjusted values from increasing as the rank grows, and it controls the false discovery
+    /// rate. Both cap the result at 1 and return it in the original order.
+    ///
+    /// - Parameters:
+    ///   - pValues: The p-values, each in `[0, 1]`.
+    ///   - method: The adjustment to apply.
+    /// - Returns: The adjusted p-values, or `nil` for an empty list or a value outside `[0, 1]`.
+    static func adjustPValues(_ pValues: [Double], method: PValueAdjustment) -> [Double]? {
+        guard !pValues.isEmpty else { return nil }
+        guard pValues.allSatisfy({ $0.isFinite && $0 >= 0.0 && $0 <= 1.0 }) else { return nil }
+
+        let count = pValues.count
+        let order = pValues.indices.sorted { pValues[$0] < pValues[$1] }
+        var adjusted = [Double](repeating: 0.0, count: count)
+
+        switch method {
+        case .holm:
+            var running = 0.0
+            for (rank, index) in order.enumerated() {
+                running = Swift.max(running, Double(count - rank) * pValues[index])
+                adjusted[index] = Swift.min(1.0, running)
+            }
+        case .benjaminiHochberg:
+            var running = 1.0
+            for (rank, index) in order.enumerated().reversed() {
+                running = Swift.min(running, Double(count) / Double(rank + 1) * pValues[index])
+                adjusted[index] = running
+            }
+        }
+        return adjusted
+    }
+
+    // MARK: - Effect sizes
+
+    /// Returns Cohen's d for one sample against a hypothesized mean: `(mean - hypothesizedMean) / sd`.
+    ///
+    /// - Returns: The standardized difference, or `nil` for fewer than two values, a value that
+    ///   is not finite, or no variation.
+    static func cohensDOneSample(sample: [Double], hypothesizedMean: Double) -> Double? {
+        guard hypothesizedMean.isFinite else { return nil }
+        guard sample.count >= 2, sample.allSatisfy({ $0.isFinite }) else { return nil }
+        guard let mean = sample.mean(), let deviation = sample.standardDeviation(),
+              deviation > 0.0 else {
+            return nil
+        }
+        return (mean - hypothesizedMean) / deviation
+    }
+
+    /// Returns Cohen's d for two independent samples, using the pooled standard deviation.
+    ///
+    /// The pooled variance is `((n1 - 1)·s1² + (n2 - 1)·s2²) / (n1 + n2 - 2)`, and the result is
+    /// `(mean1 - mean2) / pooledSD`.
+    ///
+    /// - Returns: The standardized difference, or `nil` if either sample has fewer than two values,
+    ///   contains a value that is not finite, or neither varies.
+    static func cohensDTwoSample(first: [Double], second: [Double]) -> Double? {
+        guard first.count >= 2, second.count >= 2 else { return nil }
+        guard first.allSatisfy({ $0.isFinite }), second.allSatisfy({ $0.isFinite }) else { return nil }
+        guard let meanFirst = first.mean(), let meanSecond = second.mean(),
+              let varianceFirst = first.variance(), let varianceSecond = second.variance() else {
+            return nil
+        }
+        let degrees = Double(first.count + second.count - 2)
+        let pooled = (Double(first.count - 1) * varianceFirst
+            + Double(second.count - 1) * varianceSecond) / degrees
+        guard pooled > 0.0, pooled.isFinite else { return nil }
+        return (meanFirst - meanSecond) / pooled.squareRoot()
+    }
+
     // MARK: - Proportion tests
 
     /// Runs a z-test of one sample proportion against a hypothesized proportion.

@@ -17,7 +17,7 @@ import XCTest
 /// Tests for `HypothesisTest` and the tests and intervals that produce it.
 ///
 /// Reference values were computed independently with SciPy (`ttest_1samp`, `ttest_ind` with
-/// `equal_var=False`, `ttest_rel`, `f_oneway`, `chisquare`, `chi2_contingency` without a
+/// `equal_var=False`, `ttest_rel`, `pearsonr`, `spearmanr`, `fisher_exact`, `false_discovery_control`, `f_oneway`, `chisquare`, `chi2_contingency` without a
 /// continuity correction, and `t.interval`) and agree to better than 1e-9. The proportion
 /// z-tests were checked against the closed-form normal approximation.
 final class HypothesisTestTests: XCTestCase {
@@ -434,6 +434,348 @@ final class HypothesisTestTests: XCTestCase {
         XCTAssertNil([[1.0, 2.0, .nan], [1.0, 2.0, 3.0]].oneWayANOVA())
     }
 
+    // MARK: - Correlation test
+
+    private let hoursStudied = [2.0, 3.5, 4.0, 5.5, 6.0, 7.5, 8.0, 9.5]
+    private let examScore = [52.0, 58.0, 55.0, 66.0, 63.0, 74.0, 70.0, 81.0]
+    private let hoursAwake = [90.0, 84.0, 86.0, 75.0, 78.0, 66.0, 70.0, 60.0]
+
+    func testCorrelationTestMatchesReference() throws {
+        let result = try XCTUnwrap(hoursStudied.correlationTest(with: examScore))
+        XCTAssertEqual(result.kind, .pearsonCorrelationT)
+        XCTAssertEqual(result.statistic, 8.849392067105592, accuracy: 1e-9)
+        XCTAssertEqual(result.degreesOfFreedom, 6.0)
+        XCTAssertNil(result.denominatorDegreesOfFreedom)
+        XCTAssertEqual(result.alternative, .twoSided)
+        assertRelative(result.pValue, 0.00011576690517985992)
+    }
+
+    func testCorrelationTestOneSidedAlternatives() throws {
+        let greater = try XCTUnwrap(hoursStudied.correlationTest(with: examScore, alternative: .greater))
+        let less = try XCTUnwrap(hoursStudied.correlationTest(with: examScore, alternative: .less))
+        assertRelative(greater.pValue, 5.788345258992996e-05)
+        assertRelative(less.pValue, 0.99994211654741)
+    }
+
+    func testCorrelationTestNegativeCorrelationHasNegativeStatistic() throws {
+        let result = try XCTUnwrap(hoursStudied.correlationTest(with: hoursAwake))
+        XCTAssertEqual(result.statistic, -9.996091092144624, accuracy: 1e-9)
+        assertRelative(result.pValue, 5.804909841222284e-05)
+
+        // "Greater" asks about a positive correlation, so a negative one cannot support it.
+        let greater = try XCTUnwrap(hoursStudied.correlationTest(with: hoursAwake, alternative: .greater))
+        XCTAssertGreaterThan(greater.pValue, 0.99)
+    }
+
+    func testCorrelationTestIsSymmetricInTheTwoSamples() throws {
+        let forward = try XCTUnwrap(hoursStudied.correlationTest(with: examScore))
+        let reverse = try XCTUnwrap(examScore.correlationTest(with: hoursStudied))
+        XCTAssertEqual(forward.statistic, reverse.statistic, accuracy: 1e-12)
+        XCTAssertEqual(forward.pValue, reverse.pValue, accuracy: 1e-15)
+    }
+
+    func testCorrelationTestWithThreePairsUsesOneDegreeOfFreedom() throws {
+        let result = try XCTUnwrap([1.0, 2.0, 3.0].correlationTest(with: [1.0, 3.0, 2.0]))
+        XCTAssertEqual(result.degreesOfFreedom, 1.0)
+        XCTAssertEqual(result.statistic, 0.5773502691896256, accuracy: 1e-9)
+        assertRelative(result.pValue, 0.6666666666666666)
+    }
+
+    func testCorrelationTestKeepsPrecisionForVerySmallPValues() throws {
+        let first = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0]
+        let second = [2.1, 3.9, 6.2, 7.8, 10.1, 12.2, 13.8, 16.1, 18.0, 20.2]
+        let result = try XCTUnwrap(first.correlationTest(with: second))
+        XCTAssertEqual(result.statistic, 110.03382983704172, accuracy: 1e-6)
+        assertRelative(result.pValue, 5.199666229082369e-14, tolerance: 1e-6)
+    }
+
+    func testCorrelationTestAgreesWithCorrelationMethod() throws {
+        // The test is built on correlation(with:), so r recovered from t must match it.
+        let result = try XCTUnwrap(hoursStudied.correlationTest(with: examScore))
+        let correlation = try XCTUnwrap(hoursStudied.correlation(with: examScore))
+        let degrees = try XCTUnwrap(result.degreesOfFreedom)
+        let recovered = result.statistic / (result.statistic * result.statistic + degrees).squareRoot()
+        XCTAssertEqual(recovered, correlation, accuracy: 1e-12)
+    }
+
+    func testCorrelationTestIsStableAtExtremeScales() throws {
+        // SciPy pearsonr gives r = 0.8 and p = 0.2 for these values at any scale. The old
+        // correlation overflowed at 1e100 and silently returned r = 0 and p = 1.
+        let x = [1.0, 2.0, 3.0, 4.0]
+        let y = [1.0, 3.0, 2.0, 4.0]
+        for scale in [1e-100, 1.0, 1e100] {
+            let result = try XCTUnwrap(
+                x.map { $0 * scale }.correlationTest(with: y.map { $0 * scale }), "scale \(scale)"
+            )
+            XCTAssertEqual(result.statistic, 1.8856180831641267, accuracy: 1e-9, "scale \(scale)")
+            XCTAssertEqual(result.pValue, 0.2, accuracy: 1e-9, "scale \(scale)")
+        }
+    }
+
+    func testCorrelationTestReturnsNilWhenUntestable() {
+        XCTAssertNil([1.0, 2.0].correlationTest(with: [1.0, 2.0]), "fewer than three pairs")
+        XCTAssertNil([Double]().correlationTest(with: []))
+        XCTAssertNil([1.0, 2.0, 3.0].correlationTest(with: [1.0, 2.0]), "different lengths")
+        XCTAssertNil([2.0, 2.0, 2.0].correlationTest(with: [1.0, 2.0, 3.0]), "no variation")
+        XCTAssertNil([1.0, 2.0, 3.0].correlationTest(with: [4.0, 4.0, 4.0]), "no variation")
+        XCTAssertNil([1.0, 2.0, .nan].correlationTest(with: [1.0, 2.0, 3.0]))
+        XCTAssertNil([1.0, 2.0, 3.0].correlationTest(with: [2.0, 4.0, 6.0]), "perfect correlation")
+        XCTAssertNil([1.0, 2.0, 3.0].correlationTest(with: [6.0, 4.0, 2.0]), "perfect negative correlation")
+    }
+
+    // MARK: - Spearman correlation
+
+    private let rankFirst = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]
+    private let rankSecond = [2.0, 1.0, 4.0, 3.0, 7.0, 8.0, 6.0, 5.0]
+
+    func testSpearmanMatchesReference() throws {
+        let coefficient = try XCTUnwrap(rankFirst.spearmanCorrelation(with: rankSecond))
+        XCTAssertEqual(coefficient, 0.7380952380952381, accuracy: 1e-12)
+
+        let result = try XCTUnwrap(rankFirst.spearmanTest(with: rankSecond))
+        XCTAssertEqual(result.kind, .spearmanT)
+        XCTAssertEqual(result.statistic, 2.6796590924604065, accuracy: 1e-9)
+        XCTAssertEqual(result.degreesOfFreedom, 6.0)
+        assertRelative(result.pValue, 0.03655276105286082)
+
+        let greater = try XCTUnwrap(rankFirst.spearmanTest(with: rankSecond, alternative: .greater))
+        let less = try XCTUnwrap(rankFirst.spearmanTest(with: rankSecond, alternative: .less))
+        assertRelative(greater.pValue, 0.01827638052643041)
+        assertRelative(less.pValue, 0.9817236194735696)
+    }
+
+    func testSpearmanSharesAverageRanksForTies() throws {
+        let first = [1.0, 2.0, 2.0, 3.0, 4.0, 5.0]
+        let second = [1.0, 3.0, 2.0, 5.0, 4.0, 4.0]
+        let coefficient = try XCTUnwrap(first.spearmanCorrelation(with: second))
+        XCTAssertEqual(coefficient, 0.7941176470588236, accuracy: 1e-12)
+        let result = try XCTUnwrap(first.spearmanTest(with: second))
+        XCTAssertEqual(result.statistic, 2.6132431598774675, accuracy: 1e-9)
+        assertRelative(result.pValue, 0.059217891308772586)
+    }
+
+    func testAverageRanks() {
+        XCTAssertEqual(_Inference.averageRanks([10.0, 20.0, 20.0, 30.0]), [1.0, 2.5, 2.5, 4.0])
+        XCTAssertEqual(_Inference.averageRanks([3.0, 1.0, 2.0]), [3.0, 1.0, 2.0])
+        XCTAssertEqual(_Inference.averageRanks([5.0, 5.0, 5.0]), [2.0, 2.0, 2.0])
+        XCTAssertEqual(_Inference.averageRanks([]), [])
+    }
+
+    func testSpearmanSeesAMonotonicRelationThatPearsonUnderrates() throws {
+        // A steadily rising curve with one extreme value: ranks ignore how extreme it is.
+        let first = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+        let second = [1.0, 2.0, 3.0, 4.0, 5.0, 1000.0]
+        XCTAssertEqual(try XCTUnwrap(first.spearmanCorrelation(with: second)), 1.0, accuracy: 1e-12)
+        XCTAssertLessThan(try XCTUnwrap(first.correlation(with: second)), 0.8)
+    }
+
+    func testSpearmanIsSymmetricAndInvariantToMonotoneTransforms() throws {
+        let forward = try XCTUnwrap(rankFirst.spearmanCorrelation(with: rankSecond))
+        let reverse = try XCTUnwrap(rankSecond.spearmanCorrelation(with: rankFirst))
+        XCTAssertEqual(forward, reverse, accuracy: 1e-15)
+        let transformed = rankSecond.map { Foundation.exp($0) }
+        XCTAssertEqual(try XCTUnwrap(rankFirst.spearmanCorrelation(with: transformed)), forward, accuracy: 1e-12)
+    }
+
+    func testSpearmanReturnsNilWhenUntestable() {
+        XCTAssertNil([1.0, 2.0].spearmanTest(with: [1.0, 2.0]), "fewer than three pairs")
+        XCTAssertNil([1.0, 2.0, 3.0].spearmanTest(with: [1.0, 2.0]), "different lengths")
+        XCTAssertNil([2.0, 2.0, 2.0].spearmanTest(with: [1.0, 2.0, 3.0]), "no variation")
+        XCTAssertNil([1.0, 2.0, .nan].spearmanTest(with: [1.0, 2.0, 3.0]))
+        XCTAssertNil([1.0, 2.0, 3.0].spearmanTest(with: [10.0, 20.0, 30.0]), "perfect rank correlation")
+        XCTAssertNil([Double]().spearmanCorrelation(with: []))
+        XCTAssertNil([1.0, 2.0].spearmanCorrelation(with: [1.0]))
+    }
+
+    // MARK: - Fisher exact test
+
+    private func makeTable(_ counts: [[Int]]) -> ContingencyTable? {
+        return ContingencyTable(rowLabels: ["A", "B"], columnLabels: ["X", "Y"], counts: counts)
+    }
+
+    func testFisherMatchesReference() throws {
+        let tea = try XCTUnwrap(makeTable([[3, 1], [1, 3]])?.fisherExactTest())
+        XCTAssertEqual(tea.kind, .fisherExact)
+        XCTAssertEqual(tea.statistic, 3.0)
+        XCTAssertNil(tea.degreesOfFreedom)
+        XCTAssertEqual(tea.alternative, .twoSided)
+        assertRelative(tea.pValue, 0.48571428571428565)
+        assertRelative(try XCTUnwrap(makeTable([[3, 1], [1, 3]])?.fisherExactTest(alternative: .greater)).pValue,
+                       0.24285714285714283)
+        assertRelative(try XCTUnwrap(makeTable([[3, 1], [1, 3]])?.fisherExactTest(alternative: .less)).pValue,
+                       0.9857142857142858)
+
+        let treatment = makeTable([[8, 2], [1, 5]])
+        assertRelative(try XCTUnwrap(treatment?.fisherExactTest()).pValue, 0.034965034965034975)
+        assertRelative(try XCTUnwrap(treatment?.fisherExactTest(alternative: .greater)).pValue,
+                       0.024475524475524483)
+        assertRelative(try XCTUnwrap(treatment?.fisherExactTest(alternative: .less)).pValue,
+                       0.9991258741258742)
+
+        let skewed = makeTable([[12, 5], [29, 2]])
+        assertRelative(try XCTUnwrap(skewed?.fisherExactTest()).pValue, 0.08026855207410463)
+        assertRelative(try XCTUnwrap(skewed?.fisherExactTest(alternative: .less)).pValue,
+                       0.04455473783507688)
+    }
+
+    func testFisherHandlesAZeroCell() throws {
+        // Perfect separation: a chi-squared test is unreliable here, but the exact test is fine.
+        let separated = makeTable([[5, 0], [0, 5]])
+        assertRelative(try XCTUnwrap(separated?.fisherExactTest()).pValue, 0.007936507936507938)
+        assertRelative(try XCTUnwrap(separated?.fisherExactTest(alternative: .greater)).pValue,
+                       0.003968253968253969)
+        XCTAssertEqual(try XCTUnwrap(separated?.fisherExactTest(alternative: .less)).pValue, 1.0, accuracy: 1e-12)
+    }
+
+    func testFisherIsCloseToButMoreCautiousThanChiSquaredOnAModerateTable() throws {
+        // SciPy: exact p = 0.05730, uncorrected chi-squared p = 0.04550. The chi-squared
+        // approximation runs low on counts like these, which is why the exact test exists.
+        let moderate = makeMatrixTable()
+        let exact = try XCTUnwrap(moderate?.fisherExactTest()).pValue
+        let approximate = try XCTUnwrap(moderate?.chiSquaredTest()).pValue
+        assertRelative(exact, 0.057298144539633306)
+        XCTAssertGreaterThan(exact, approximate)
+        XCTAssertLessThan(exact / approximate, 1.3)
+    }
+
+    private func makeMatrixTable() -> ContingencyTable? {
+        return makeTable([[110, 90], [90, 110]])
+    }
+
+    func testFisherDoesNotOverflowOnLargeCounts() throws {
+        let result = try XCTUnwrap(makeTable([[5000, 3000], [3000, 5000]])?.fisherExactTest())
+        XCTAssertGreaterThanOrEqual(result.pValue, 0.0)
+        XCTAssertLessThan(result.pValue, 1e-100)
+    }
+
+    func testFisherReturnsNilWhenUntestable() throws {
+        XCTAssertNil(makeTable([[0, 0], [3, 4]])?.fisherExactTest(), "empty row")
+        XCTAssertNil(makeTable([[0, 3], [0, 4]])?.fisherExactTest(), "empty column")
+        let threeByTwo = try XCTUnwrap(ContingencyTable(
+            rowLabels: ["A", "B", "C"], columnLabels: ["X", "Y"], counts: [[1, 2], [3, 4], [5, 6]]
+        ))
+        XCTAssertNil(threeByTwo.fisherExactTest(), "not 2x2")
+    }
+
+    // MARK: - Multiple-testing correction
+
+    private let manyPValues = [0.01, 0.04, 0.03, 0.005, 0.2, 0.8]
+
+    private func assertAdjusted(
+        _ actual: [Double]?, _ expected: [Double],
+        file: StaticString = #filePath, line: UInt = #line
+    ) {
+        guard let actual = actual, actual.count == expected.count else {
+            XCTFail("Expected \(expected) but got \(String(describing: actual))", file: file, line: line)
+            return
+        }
+        for (value, reference) in zip(actual, expected) {
+            XCTAssertEqual(value, reference, accuracy: 1e-12, file: file, line: line)
+        }
+    }
+
+    func testHolmMatchesReference() {
+        assertAdjusted(manyPValues.adjustedPValues(method: .holm), [0.05, 0.12, 0.12, 0.03, 0.4, 0.8])
+    }
+
+    func testBenjaminiHochbergMatchesReference() {
+        assertAdjusted(manyPValues.adjustedPValues(method: .benjaminiHochberg),
+                       [0.03, 0.06, 0.06, 0.03, 0.24, 0.8])
+    }
+
+    func testAdjustmentHandlesTiesAndCapsAtOne() {
+        let tied = [0.5, 0.5, 0.5, 0.01]
+        assertAdjusted(tied.adjustedPValues(method: .holm), [1.0, 1.0, 1.0, 0.04])
+        assertAdjusted(tied.adjustedPValues(method: .benjaminiHochberg), [0.5, 0.5, 0.5, 0.04])
+    }
+
+    func testAdjustmentKeepsTheOriginalOrderAndNeverShrinksAValue() throws {
+        for method in [PValueAdjustment.holm, .benjaminiHochberg] {
+            let adjusted = try XCTUnwrap(manyPValues.adjustedPValues(method: method))
+            XCTAssertEqual(adjusted.count, manyPValues.count)
+            for (raw, corrected) in zip(manyPValues, adjusted) {
+                XCTAssertGreaterThanOrEqual(corrected, raw)
+                XCTAssertLessThanOrEqual(corrected, 1.0)
+            }
+        }
+        // Holm is never less strict than Benjamini-Hochberg.
+        let holm = try XCTUnwrap(manyPValues.adjustedPValues(method: .holm))
+        let hochberg = try XCTUnwrap(manyPValues.adjustedPValues(method: .benjaminiHochberg))
+        for (strict, lenient) in zip(holm, hochberg) {
+            XCTAssertGreaterThanOrEqual(strict, lenient)
+        }
+    }
+
+    func testAdjustmentOfASingleValueChangesNothing() {
+        assertAdjusted([0.03].adjustedPValues(method: .holm), [0.03])
+        assertAdjusted([0.03].adjustedPValues(method: .benjaminiHochberg), [0.03])
+    }
+
+    func testAdjustmentReturnsNilForInvalidInput() {
+        XCTAssertNil([Double]().adjustedPValues(method: .holm))
+        XCTAssertNil([0.01, -0.5].adjustedPValues(method: .holm))
+        XCTAssertNil([0.01, 1.5].adjustedPValues(method: .benjaminiHochberg))
+        XCTAssertNil([0.01, .nan].adjustedPValues(method: .benjaminiHochberg))
+    }
+
+    func testAdjustmentWorksOnResultsFromTheTests() throws {
+        let results = [
+            try XCTUnwrap(sessionSeconds.tTest(against: 240.0)),
+            try XCTUnwrap(oldRoute.welchTTest(against: newRoute)),
+            try XCTUnwrap(after.pairedTTest(against: before))
+        ]
+        let raw = results.map { $0.pValue }
+        let adjusted = try XCTUnwrap(raw.adjustedPValues(method: .holm))
+        XCTAssertEqual(adjusted.count, 3)
+
+        // Holm multiplies the smallest p-value by the number of tests.
+        let smallest = try XCTUnwrap(raw.indices.min { raw[$0] < raw[$1] })
+        XCTAssertEqual(adjusted[smallest], min(1.0, raw[smallest] * 3.0), accuracy: 1e-15)
+    }
+
+    // MARK: - Cohen's d
+
+    func testCohensDMatchesReference() throws {
+        XCTAssertEqual(try XCTUnwrap(sessionSeconds.cohensD(againstMean: 240.0)),
+                       1.4467284665112363, accuracy: 1e-12)
+        XCTAssertEqual(try XCTUnwrap(oldRoute.cohensD(against: newRoute)),
+                       -3.4292233349714545, accuracy: 1e-12)
+        XCTAssertEqual(try XCTUnwrap(after.pairedCohensD(against: before)),
+                       1.4101901870444156, accuracy: 1e-12)
+    }
+
+    func testCohensDRelatesToTheTStatistic() throws {
+        // For one sample, t = d × √n; for matched pairs the same holds on the differences.
+        let oneSample = try XCTUnwrap(sessionSeconds.tTest(against: 240.0))
+        let effect = try XCTUnwrap(sessionSeconds.cohensD(againstMean: 240.0))
+        XCTAssertEqual(oneSample.statistic, effect * Double(sessionSeconds.count).squareRoot(), accuracy: 1e-9)
+
+        let paired = try XCTUnwrap(after.pairedTTest(against: before))
+        let pairedEffect = try XCTUnwrap(after.pairedCohensD(against: before))
+        XCTAssertEqual(paired.statistic, pairedEffect * Double(after.count).squareRoot(), accuracy: 1e-9)
+    }
+
+    func testCohensDIsAntisymmetricAndScaleFree() throws {
+        let forward = try XCTUnwrap(oldRoute.cohensD(against: newRoute))
+        let reverse = try XCTUnwrap(newRoute.cohensD(against: oldRoute))
+        XCTAssertEqual(forward, -reverse, accuracy: 1e-12)
+
+        // Changing the units does not change a standardized effect.
+        let scaled = try XCTUnwrap(oldRoute.map { $0 * 60.0 }.cohensD(against: newRoute.map { $0 * 60.0 }))
+        XCTAssertEqual(scaled, forward, accuracy: 1e-12)
+    }
+
+    func testCohensDReturnsNilWhenUndefined() {
+        XCTAssertNil([1.0].cohensD(againstMean: 0.0))
+        XCTAssertNil([2.0, 2.0, 2.0].cohensD(againstMean: 0.0), "no variation")
+        XCTAssertNil([1.0, .nan].cohensD(againstMean: 0.0))
+        XCTAssertNil([1.0].cohensD(against: [1.0, 2.0, 3.0]))
+        XCTAssertNil([2.0, 2.0].cohensD(against: [3.0, 3.0]), "neither sample varies")
+        XCTAssertNil([1.0, 2.0, .infinity].cohensD(against: [1.0, 2.0]))
+        XCTAssertNil([1.0, 2.0, 3.0].pairedCohensD(against: [1.0, 2.0]), "different lengths")
+        XCTAssertNil([1.0, 2.0, 3.0].pairedCohensD(against: [2.0, 3.0, 4.0]), "identical differences")
+    }
+
     // MARK: - Chi-squared and F tails
 
     func testChiSquaredUpperTailMatchesReference() throws {
@@ -485,7 +827,10 @@ final class HypothesisTestTests: XCTestCase {
             try XCTUnwrap(oldRoute.welchTTest(against: newRoute)),
             try XCTUnwrap([[4.0, 5.0, 6.0], [4.5, 5.5, 6.5, 7.5]].oneWayANOVA()),
             try XCTUnwrap([18, 22, 16, 25, 19, 20].chiSquaredTest()),
-            try XCTUnwrap(([true, false, true, true] + [Bool](repeating: false, count: 6)).proportionTest(against: 0.5))
+            try XCTUnwrap(([true, false, true, true] + [Bool](repeating: false, count: 6)).proportionTest(against: 0.5)),
+            try XCTUnwrap(hoursStudied.correlationTest(with: examScore)),
+            try XCTUnwrap(rankFirst.spearmanTest(with: rankSecond)),
+            try XCTUnwrap(makeTable([[8, 2], [1, 5]])?.fisherExactTest())
         ]
         for original in results {
             let data = try JSONEncoder().encode(original)
@@ -546,5 +891,17 @@ final class HypothesisTestTests: XCTestCase {
         let anova = try XCTUnwrap(groups.oneWayANOVA())
         XCTAssertEqual(anova.description,
             "HypothesisTest: one-way ANOVA, F = 22.782, df = (2, 12), p < 0.0001")
+
+        let correlation = try XCTUnwrap(hoursStudied.correlationTest(with: examScore))
+        XCTAssertEqual(correlation.description,
+            "HypothesisTest: Pearson correlation test, t = 8.849, df = 6, p = 0.0001")
+
+        let spearman = try XCTUnwrap(rankFirst.spearmanTest(with: rankSecond))
+        XCTAssertEqual(spearman.description,
+            "HypothesisTest: Spearman correlation test, t = 2.680, df = 6, p = 0.0366")
+
+        let fisher = try XCTUnwrap(makeTable([[8, 2], [1, 5]])?.fisherExactTest())
+        XCTAssertEqual(fisher.description,
+            "HypothesisTest: Fisher exact test, X = 8.000, p = 0.0350")
     }
 }

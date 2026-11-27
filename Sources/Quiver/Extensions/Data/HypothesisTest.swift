@@ -67,6 +67,14 @@ public struct HypothesisTest: Equatable, Codable, Sendable, CustomStringConverti
         case chiSquaredGoodnessOfFit
         /// An F-test of equal means across two or more groups.
         case oneWayANOVA
+        /// A t-test of whether the Pearson correlation between two samples differs from zero.
+        ///
+        /// The name says Pearson so that a rank-based correlation test can be added later without a clash.
+        case pearsonCorrelationT
+        /// A t-test of whether the Spearman rank correlation between two samples differs from zero.
+        case spearmanT
+        /// An exact test of association in a 2×2 table, using the hypergeometric distribution.
+        case fisherExact
     }
 
     /// The direction of the alternative hypothesis for a test that has one.
@@ -82,7 +90,10 @@ public struct HypothesisTest: Equatable, Codable, Sendable, CustomStringConverti
     /// The procedure that produced this result.
     public let kind: Kind
 
-    /// The value of the test statistic: `t`, `z`, `χ²` or `F`, depending on ``kind``.
+    /// The value of the test statistic: `t`, `z`, `χ²`, `F`, or `X` for a Fisher exact test, depending on ``kind``.
+    ///
+    /// For a Fisher exact test the statistic is the count in the top-left cell of the table, which
+    /// follows the hypergeometric distribution under the null hypothesis.
     public let statistic: Double
 
     /// The degrees of freedom, or the numerator degrees of freedom for an F-test.
@@ -98,6 +109,8 @@ public struct HypothesisTest: Equatable, Codable, Sendable, CustomStringConverti
     public let pValue: Double
 
     /// The direction of the alternative hypothesis, or `nil` for the chi-squared and F tests.
+    ///
+    /// For a Fisher exact test, `.greater` means the odds of the first column are higher in the first row.
     ///
     /// Those two tests measure departure from the null hypothesis in a single direction, so a
     /// choice of alternative does not apply.
@@ -181,13 +194,17 @@ public struct HypothesisTest: Equatable, Codable, Sendable, CustomStringConverti
         case .chiSquaredIndependence: return "chi-squared test of independence"
         case .chiSquaredGoodnessOfFit: return "chi-squared goodness-of-fit test"
         case .oneWayANOVA: return "one-way ANOVA"
+        case .pearsonCorrelationT: return "Pearson correlation test"
+        case .spearmanT: return "Spearman correlation test"
+        case .fisherExact: return "Fisher exact test"
         }
     }
 
     /// The conventional symbol for the test statistic.
     private var _statisticSymbol: String {
         switch kind {
-        case .oneSampleT, .welchT, .pairedT: return "t"
+        case .oneSampleT, .welchT, .pairedT, .pearsonCorrelationT, .spearmanT: return "t"
+        case .fisherExact: return "X"
         case .oneProportion, .twoProportion: return "z"
         case .chiSquaredIndependence, .chiSquaredGoodnessOfFit: return "χ²"
         case .oneWayANOVA: return "F"
