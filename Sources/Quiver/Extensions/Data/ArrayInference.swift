@@ -142,6 +142,70 @@ public extension Array where Element == Double {
         )
     }
 
+    /// Tests whether the mean of paired differences differs from zero by flipping signs.
+    ///
+    /// Each element of this array is paired with the element of `other` at the same index, and
+    /// the test works on the differences `self[i] - other[i]`. If the two conditions made no
+    /// difference, the label on each pair would be arbitrary, so each difference would be just as
+    /// likely to carry the opposite sign. The test flips signs many times and asks how often the
+    /// mean difference comes out at least as extreme as the one we observed. Unlike
+    /// `pairedTTest(against:alternative:)`, it makes no assumption that the differences follow a
+    /// normal distribution.
+    ///
+    /// When there are few enough pairs that every sign pattern fits within `iterations`, the test
+    /// enumerates all `2ⁿ` patterns and the p-value is exact. Otherwise it draws `iterations`
+    /// random patterns with the seeded generator, so the same `seed` always returns the same
+    /// p-value. The statistic on the result is the mean difference itself, in the units of the
+    /// measurements.
+    ///
+    /// Flipping signs is justified when the two measurements of each subject are exchangeable
+    /// under the null hypothesis, for example when the order of the conditions was
+    /// counterbalanced or randomized.
+    ///
+    /// Example:
+    /// ```swift
+    /// import Quiver
+    ///
+    /// let before = [88.0, 72.0, 95.0, 81.0, 90.0, 76.0, 84.0, 91.0]
+    /// let after  = [90.0, 75.0, 96.0, 85.0, 89.0, 80.0, 88.0, 94.0]
+    ///
+    /// if let result = after.pairedPermutationTest(against: before, seed: 42) {
+    ///     print(result)
+    ///     // HypothesisTest: paired permutation test, d̄ = 2.500, p = 0.0234
+    /// }
+    /// ```
+    ///
+    /// Eight pairs give 256 sign patterns, fewer than the default 10,000 iterations, so this
+    /// p-value is exact and the seed has no effect.
+    ///
+    /// - Parameters:
+    ///   - other: The matched measurements. Must have the same count as `self`.
+    ///   - alternative: The direction of the alternative hypothesis about the mean of `self - other`.
+    ///     Defaults to `.twoSided`.
+    ///   - iterations: The number of random sign patterns to draw when the exact enumeration is
+    ///     larger. Defaults to 10,000.
+    ///   - seed: A `UInt64` seed for reproducible sign patterns.
+    /// - Returns: The test result, or `nil` if the arrays differ in length, have fewer than two
+    ///   pairs, contain a value that is not finite, every difference is zero, or `iterations` is
+    ///   not positive.
+    func pairedPermutationTest(
+        against other: [Double],
+        alternative: HypothesisTest.Alternative = .twoSided,
+        iterations: Int = 10_000,
+        seed: UInt64
+    ) -> HypothesisTest? {
+        guard self.count == other.count else { return nil }
+        var differences = [Double]()
+        differences.reserveCapacity(self.count)
+        for index in 0..<self.count {
+            differences.append(self[index] - other[index])
+        }
+        return _Inference.pairedPermutation(
+            differences: differences, alternative: alternative,
+            iterations: iterations, seed: seed
+        )
+    }
+
     /// Tests whether the Pearson correlation between two samples differs from zero.
     ///
     /// The `correlation(with:)` method reports how strongly two arrays move together. This test
@@ -395,6 +459,43 @@ public extension Array where Element == Double {
         let margin = critical * standardError
         return ConfidenceInterval(lower: mean - margin, upper: mean + margin)
     }
+
+    /// Returns a t-based confidence interval for the mean of paired differences.
+    ///
+    /// Each element of this array is paired with the element of `other` at the same index. The
+    /// interval is built on the differences `self[i] - other[i]`, so it reports how large the
+    /// effect plausibly is, in the units of the measurements. It is the interval that goes with
+    /// `pairedTTest(against:alternative:)`: at `level: 0.95`, the interval excludes zero exactly
+    /// when the two-sided paired t-test rejects at `0.05`.
+    ///
+    /// Example:
+    /// ```swift
+    /// import Quiver
+    ///
+    /// let before = [88.0, 72.0, 95.0, 81.0, 90.0, 76.0, 84.0, 91.0]
+    /// let after  = [90.0, 75.0, 96.0, 85.0, 89.0, 80.0, 88.0, 94.0]
+    ///
+    /// if let interval = after.pairedConfidenceInterval(against: before) {
+    ///     interval.lower  // ≈ 1.02
+    ///     interval.upper  // ≈ 3.98
+    /// }
+    /// ```
+    ///
+    /// - Parameters:
+    ///   - other: The matched measurements. Must have the same count as `self`.
+    ///   - level: The coverage level in `(0, 1)`. Defaults to `0.95`.
+    /// - Returns: The interval, or `nil` if the arrays differ in length, have fewer than two
+    ///   pairs, contain a value that is not finite, the differences are all identical, or `level`
+    ///   is outside `(0, 1)`.
+    func pairedConfidenceInterval(against other: [Double], level: Double = 0.95) -> ConfidenceInterval? {
+        guard self.count == other.count else { return nil }
+        var differences = [Double]()
+        differences.reserveCapacity(self.count)
+        for index in 0..<self.count {
+            differences.append(self[index] - other[index])
+        }
+        return differences.confidenceInterval(level: level)
+    }
 }
 
 // MARK: - Analysis of Variance
@@ -431,6 +532,37 @@ public extension Array where Element == [Double] {
     ///   have no variation inside them.
     func oneWayANOVA() -> HypothesisTest? {
         return _Inference.oneWayANOVA(groups: self)
+    }
+
+    /// Returns omega squared, the share of variance explained by group membership.
+    ///
+    /// `oneWayANOVA()` reports whether the group means differ. Omega squared reports how much:
+    /// it estimates the fraction of the total variance in the population that is due to the
+    /// groups, on a scale where 0 means none and 1 means all of it. The estimate is
+    /// `ω² = (SSB - (k - 1)·MSW) / (SST + MSW)`, which subtracts the between-group variation that
+    /// chance alone would produce. That makes it less biased upward in small samples than the
+    /// simpler ratio `SSB / SST`.
+    ///
+    /// When the group means differ by less than chance would predict, the estimate is negative.
+    /// The value is returned as computed rather than clamped at zero, and is best read as "no
+    /// detectable effect."
+    ///
+    /// Example:
+    /// ```swift
+    /// import Quiver
+    ///
+    /// let methodA = [23.0, 25.0, 21.0, 24.0, 26.0]
+    /// let methodB = [30.0, 28.0, 31.0, 29.0, 27.0]
+    /// let methodC = [22.0, 20.0, 24.0, 23.0, 21.0]
+    ///
+    /// let groups = [methodA, methodB, methodC]
+    /// groups.omegaSquared()  // ≈ 0.744
+    /// ```
+    ///
+    /// - Returns: Omega squared, at most 1, or `nil` under the same conditions that make
+    ///   `oneWayANOVA()` return `nil`.
+    func omegaSquared() -> Double? {
+        return _Inference.omegaSquared(groups: self)
     }
 }
 

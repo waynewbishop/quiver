@@ -155,6 +155,61 @@ public extension Array {
         return _Sampling.kFoldIndices(count: self.count, k: k, seed: seed)
     }
 
+    /// Partitions this array's indices into `k` train/validation folds that keep every group
+    /// on one side of each split.
+    ///
+    /// `kFoldIndices(k:seed:)` assigns individual rows to folds. When several rows come from
+    /// the same source, such as many trials from one participant, that lets the model train on
+    /// some of a participant's trials and be scored on the rest. The score then answers "how
+    /// well does the model do on people it has already seen?" Grouped folds answer the question
+    /// we usually care about: "how well does it do on new people?" Every row of a group goes to
+    /// the same validation fold, and no group ever appears in both the training and validation
+    /// sets of a fold.
+    ///
+    /// The distinct groups are shuffled with the seeded generator and divided into `k`
+    /// near-equal blocks of groups. Fold sizes are balanced by the number of groups, so they
+    /// differ in row count when groups differ in size. Indices inside each set are in ascending
+    /// order.
+    ///
+    /// As with `kFoldIndices(k:seed:)`, the method returns indices rather than sliced data, so
+    /// preprocessing such as `StandardScaler` can be fit on each fold's training rows alone.
+    ///
+    /// Example:
+    /// ```swift
+    /// import Quiver
+    ///
+    /// // Six trials from three participants.
+    /// let trials = [[0.42, 1.0], [0.51, 0.0], [0.38, 1.0],
+    ///               [0.47, 0.0], [0.55, 1.0], [0.40, 0.0]]
+    /// let participants = ["p01", "p01", "p02", "p02", "p03", "p03"]
+    ///
+    /// let folds = trials.groupedKFoldIndices(groups: participants, k: 3, seed: 42)
+    /// for fold in folds {
+    ///     var trainTrials: [[Double]] = []
+    ///     for index in fold.train {
+    ///         trainTrials.append(trials[index])
+    ///     }
+    ///     // fit on trainTrials, then score on fold.validation: a participant the model never saw
+    /// }
+    /// ```
+    ///
+    /// - Parameters:
+    ///   - groups: The group of each element, such as a participant or donor identifier. Must
+    ///     have the same count as this array.
+    ///   - k: The number of folds. Must be at least 2 and at most the number of distinct groups.
+    ///   - seed: A UInt64 seed for the random number generator, ensuring reproducibility.
+    /// - Returns: An array of `k` named tuples `(train: [Int], validation: [Int])`,
+    ///   each holding indices into this array and any parallel array.
+    func groupedKFoldIndices<G: Hashable>(
+        groups: [G],
+        k: Int,
+        seed: UInt64
+    ) -> [(train: [Int], validation: [Int])] {
+        precondition(self.count == groups.count,
+            "Array and groups must have the same length (\(self.count) vs \(groups.count))")
+        return _Sampling.groupedKFoldIndices(groups: groups, k: k, seed: seed)
+    }
+
     /// Splits paired feature and label arrays into training and testing subsets,
     /// preserving the class distribution from the labels in both sets.
     ///

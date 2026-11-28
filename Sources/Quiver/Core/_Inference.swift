@@ -559,6 +559,67 @@ internal enum _Inference {
     ///   within the groups.
     /// - Returns: The test result, or `nil` if the groups cannot support the test.
     static func oneWayANOVA(groups: [[Double]]) -> HypothesisTest? {
+        guard let components = anovaComponents(groups: groups) else { return nil }
+        let statistic = (components.sumSquaresBetween / components.degreesBetween)
+            / components.meanSquareWithin
+        guard statistic.isFinite,
+              let pValue = Distributions._fUpperTail(
+                x: statistic, df1: components.degreesBetween, df2: components.degreesWithin
+              ) else {
+            return nil
+        }
+        return HypothesisTest(
+            kind: .oneWayANOVA, statistic: statistic, degreesOfFreedom: components.degreesBetween,
+            denominatorDegreesOfFreedom: components.degreesWithin, pValue: pValue, alternative: nil
+        )
+    }
+
+    /// Returns omega squared, the share of total variance explained by group membership.
+    ///
+    /// The estimate is `ω² = (SSB - (k - 1)·MSW) / (SST + MSW)`, where `SST = SSB + SSW`. It
+    /// subtracts the between-group variation that chance alone would produce, so it is less
+    /// biased upward than eta squared (`SSB / SST`) in small samples. When the group means
+    /// differ by less than chance would predict, the estimate is negative.
+    ///
+    /// - Parameter groups: One array of observations per group, with the same requirements as
+    ///   `oneWayANOVA(groups:)`.
+    /// - Returns: Omega squared, at most 1, or `nil` if the groups cannot support the analysis.
+    static func omegaSquared(groups: [[Double]]) -> Double? {
+        guard let components = anovaComponents(groups: groups) else { return nil }
+        let sumSquaresTotal = components.sumSquaresBetween + components.sumSquaresWithin
+        let numerator = components.sumSquaresBetween
+            - components.degreesBetween * components.meanSquareWithin
+        let denominator = sumSquaresTotal + components.meanSquareWithin
+        guard denominator > 0.0 else { return nil }
+        let value = numerator / denominator
+        return value.isFinite ? value : nil
+    }
+
+    /// The sums of squares and degrees of freedom a one-way analysis of variance is built from.
+    struct ANOVAComponents {
+        /// Variation of the group means around the grand mean, weighted by group size.
+        let sumSquaresBetween: Double
+        /// Variation of the observations around their own group mean.
+        let sumSquaresWithin: Double
+        /// `k - 1` for `k` groups.
+        let degreesBetween: Double
+        /// `N - k` for `N` observations in `k` groups.
+        let degreesWithin: Double
+
+        /// The within-group mean square, `SSW / (N - k)`.
+        var meanSquareWithin: Double {
+            sumSquaresWithin / degreesWithin
+        }
+    }
+
+    /// Partitions the variation in a set of groups into between-group and within-group parts.
+    ///
+    /// - Parameter groups: One array of observations per group. Needs at least two groups, none
+    ///   empty, all values finite, more observations in total than groups, and some variation
+    ///   within the groups.
+    /// - Returns: The sums of squares and degrees of freedom, or `nil` if the groups cannot
+    ///   support an analysis of variance.
+    static func anovaComponents(groups: [[Double]]) -> ANOVAComponents? {
         guard groups.count >= 2 else { return nil }
         guard groups.allSatisfy({ !$0.isEmpty && $0.allSatisfy({ $0.isFinite }) }) else { return nil }
 
@@ -584,22 +645,106 @@ internal enum _Inference {
             }
         }
 
-        let degreesBetween = Double(groupCount - 1)
-        let degreesWithin = Double(total - groupCount)
-        let meanSquareWithin = sumSquaresWithin / degreesWithin
+        let components = ANOVAComponents(
+            sumSquaresBetween: sumSquaresBetween,
+            sumSquaresWithin: sumSquaresWithin,
+            degreesBetween: Double(groupCount - 1),
+            degreesWithin: Double(total - groupCount)
+        )
 
-        // Without variation inside the groups the ratio is undefined (or infinite).
-        guard meanSquareWithin > 0.0, meanSquareWithin.isFinite else { return nil }
-        let statistic = (sumSquaresBetween / degreesBetween) / meanSquareWithin
-        guard statistic.isFinite,
-              let pValue = Distributions._fUpperTail(
-                x: statistic, df1: degreesBetween, df2: degreesWithin
-              ) else {
+        // Without variation inside the groups the F ratio is undefined (or infinite).
+        guard components.meanSquareWithin > 0.0, components.meanSquareWithin.isFinite else {
             return nil
         }
+        return components
+    }
+
+    // MARK: - Permutation tests
+
+    /// Runs a sign-flip permutation test of the mean of paired differences against zero.
+    ///
+    /// Under the null hypothesis the two conditions are exchangeable within each pair, so each
+    /// difference is equally likely to carry either sign. The test compares the observed sum of
+    /// differences with the sums produced by flipping signs. When `2ⁿ` is no larger than
+    /// `iterations`, every sign pattern is enumerated and the p-value is exact. Otherwise
+    /// `iterations` random patterns are drawn with the seeded generator and the p-value is
+    /// `(count + 1) / (iterations + 1)`, which counts the observed pattern as one of the draws
+    /// and can never be zero.
+    ///
+    /// Sums are compared with a relative tolerance of `1e-12 · Σ|dᵢ|`, so sign patterns that tie
+    /// the observed value in exact arithmetic are not lost to rounding.
+    ///
+    /// - Parameters:
+    ///   - differences: The paired differences. Needs at least two, all finite, not all zero.
+    ///   - alternative: The direction of the alternative hypothesis about the mean difference.
+    ///   - iterations: The number of random sign patterns for the Monte Carlo case. Must be positive.
+    ///   - seed: The seed for the random sign patterns.
+    /// - Returns: The test result with the mean difference as its statistic, or `nil` if the
+    ///   differences cannot support the test.
+    static func pairedPermutation(
+        differences: [Double],
+        alternative: HypothesisTest.Alternative,
+        iterations: Int,
+        seed: UInt64
+    ) -> HypothesisTest? {
+        let n = differences.count
+        guard n >= 2, iterations > 0, differences.allSatisfy({ $0.isFinite }) else { return nil }
+
+        var observedSum = 0.0
+        var absoluteSum = 0.0
+        for difference in differences {
+            observedSum += difference
+            absoluteSum += abs(difference)
+        }
+        // With every difference zero, every sign pattern gives the same sum.
+        guard absoluteSum > 0.0 else { return nil }
+        let tolerance = 1e-12 * absoluteSum
+
+        // Returns whether a permuted sum is at least as extreme as the observed one.
+        func isAtLeastAsExtreme(_ permutedSum: Double) -> Bool {
+            switch alternative {
+            case .twoSided: return abs(permutedSum) >= abs(observedSum) - tolerance
+            case .greater: return permutedSum >= observedSum - tolerance
+            case .less: return permutedSum <= observedSum + tolerance
+            }
+        }
+
+        let pValue: Double
+        // n < 62 keeps the shift in range; the exact path runs only when it is no larger
+        // than the Monte Carlo budget.
+        if n < 62, (1 << n) <= iterations {
+            let patternCount = 1 << n
+            var extremeCount = 0
+            for pattern in 0..<patternCount {
+                var permutedSum = 0.0
+                for i in 0..<n {
+                    let flipped = (pattern >> i) & 1 == 1
+                    permutedSum += flipped ? -differences[i] : differences[i]
+                }
+                if isAtLeastAsExtreme(permutedSum) {
+                    extremeCount += 1
+                }
+            }
+            pValue = Double(extremeCount) / Double(patternCount)
+        } else {
+            var generator = SeededRandomNumberGenerator(seed: seed)
+            var extremeCount = 0
+            for _ in 0..<iterations {
+                var permutedSum = 0.0
+                for i in 0..<n {
+                    let flipped = Bool.random(using: &generator)
+                    permutedSum += flipped ? -differences[i] : differences[i]
+                }
+                if isAtLeastAsExtreme(permutedSum) {
+                    extremeCount += 1
+                }
+            }
+            pValue = Double(extremeCount + 1) / Double(iterations + 1)
+        }
+
         return HypothesisTest(
-            kind: .oneWayANOVA, statistic: statistic, degreesOfFreedom: degreesBetween,
-            denominatorDegreesOfFreedom: degreesWithin, pValue: pValue, alternative: nil
+            kind: .pairedPermutation, statistic: observedSum / Double(n), degreesOfFreedom: nil,
+            pValue: Swift.min(1.0, pValue), alternative: alternative
         )
     }
 

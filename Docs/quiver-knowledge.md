@@ -188,6 +188,35 @@ A.solve(b)   // [1.0, 3.0]?
 
 `solve(_:)` returns `x` such that `A · x = b`, computed by inverting `A` and applying the inverse to `b`. Returns `nil` if `A` is not square, has inconsistent row lengths, the row count disagrees with `b.count`, or `A` is singular. Near-singular matrices (condition number above roughly `10¹⁰`) return a non-nil value that may be numerically unreliable — check `A.conditionNumber` before trusting the result.
 
+### Singular value decomposition and least squares (1.8.0)
+
+```swift
+let ratings = [[5.0, 4.0, 1.0],
+               [4.0, 5.0, 2.0],
+               [1.0, 2.0, 5.0],
+               [2.0, 1.0, 4.0]]
+
+let svd = ratings.singularValueDecomposed()   // never throws; any rectangular shape
+print(svd)
+// SingularValueDecomposition: 4 × 3 matrix, 3 singular values, converged in 4 sweeps
+svd.singularValues            // ≈ [10.59, 4.90, 1.39], descending
+svd.leftSingularVectors       // one per row, length m
+svd.rightSingularVectors      // one per row, length n, largest-magnitude element positive
+svd.rank()                    // 3 — count above max(m, n) · ε · σ_max
+svd.reconstructed(rank: 2)    // closest rank-2 matrix
+
+// Least squares: min ‖A·x − b‖² through the SVD, minimum-norm when rank deficient
+let design = [[1.0, 2.0], [1.0, 4.0], [1.0, 6.0], [1.0, 8.0]]   // intercept + hours
+let fit = design.leastSquares([65.0, 71.0, 80.0, 86.0])
+print(fit)
+// LeastSquaresSolution: 2 coefficients, full rank, residual sum of squares 1.800
+fit.solution   // ≈ [57.5, 3.6] — same as LinearRegression on the hours column
+```
+
+`singularValueDecomposed()` uses one-sided Jacobi rotations in pure Swift: it works on `A` directly, not `AᵀA`, so it keeps accuracy on ill-conditioned input. Thin form with `p = min(m, n)` values. Wide matrices decompose their transpose. Exact-zero columns get an orthonormal completion so `leftSingularVectors` stays orthonormal. Traps (precondition) on empty, ragged, or non-finite input. `SingularValueDecomposition` fields: `singularValues`, `leftSingularVectors`, `rightSingularVectors`, `rowCount`, `columnCount`, `sweepsUsed`, `converged`. Centering the columns and decomposing gives `PCA` directions, with `σ² / (n − 1)` equal to `PCA.explainedVariances`.
+
+`leastSquares(_:tolerance:)` returns `LeastSquaresSolution` (`solution`, `rank`, `residualSumOfSquares`, `isRankDeficient`). Duplicate or dependent columns return the minimum-norm solution rather than failing, unlike `LinearRegression.fit`, which throws `MatrixError.singular`. Checked against NumPy `linalg.svd` and `linalg.lstsq`.
+
 ## Numerical Jacobian (1.6.0)
 
 ```swift
@@ -286,7 +315,10 @@ if let p = data.percentile(90) { print(p) }        // Double?
 if let sk = data.skewness() { print(sk) }          // Double? — asymmetry (1.3.0)
 if let ku = data.kurtosis() { print(ku) }          // Double? — tail weight (1.3.0)
 if let r = data.skewnessReport() { print(r) }      // SkewnessReport? (1.3.0)
+if let mad = data.medianAbsoluteDeviation() { print(mad) }  // Element? — robust spread (1.8.0)
 ```
+
+**Median absolute deviation (1.8.0):** `medianAbsoluteDeviation(scaled:)` is the median of `|x − median|`, on `Array where Element: BinaryFloatingPoint`. The default (`scaled: false`) is the raw value in the data's units. `scaled: true` multiplies by `1.4826` so it estimates the standard deviation of normal data, which is the form to compare with `standardDeviation()`. A single extreme value barely moves it: `[512, 498, 530, 545, 505, 521, 1480]` gives a MAD of `16.0` (scaled `≈ 23.72`) against a standard deviation of `≈ 363.75`.
 
 **Shape diagnostics (1.3.0):** `skewness(bias:)` and `kurtosis(bias:)` return `Element?` (nil for too-small input). `skewnessReport()` pairs an outlier-sensitive measure with an outlier-resistant one and flags when they disagree — a signal that extreme values are warping the distribution.
 
@@ -448,6 +480,14 @@ let after  = [90.0, 75.0, 96.0, 85.0, 89.0, 80.0, 88.0, 94.0]
 after.pairedTTest(against: before, alternative: .greater)
 // HypothesisTest: paired t-test, t = 3.989, df = 7, p = 0.0026
 
+// Paired interval: the mean difference and its t-based interval (1.8.0)
+after.pairedConfidenceInterval(against: before)   // ConfidenceInterval? ≈ (1.02, 3.98)
+
+// Paired permutation test: sign flips on the differences, no normality assumption (1.8.0).
+// Exact when 2ⁿ ≤ iterations (default 10,000), otherwise seeded Monte Carlo.
+after.pairedPermutationTest(against: before, seed: 42)
+// HypothesisTest: paired permutation test, d̄ = 2.500, p = 0.0234
+
 // Pearson correlation test: is the correlation of two arrays distinguishable from zero?
 let hoursStudied = [2.0, 3.5, 4.0, 5.5, 6.0, 7.5, 8.0, 9.5]
 let examScore    = [52.0, 58.0, 55.0, 66.0, 63.0, 74.0, 70.0, 81.0]
@@ -472,6 +512,23 @@ let groups = [[23.0, 25.0, 21.0, 24.0, 26.0],
               [22.0, 20.0, 24.0, 23.0, 21.0]]
 groups.oneWayANOVA()
 // HypothesisTest: one-way ANOVA, F = 22.782, df = (2, 12), p < 0.0001
+
+// Omega squared: share of variance explained by the groups, bias-corrected (1.8.0).
+// (SSB − (k − 1)·MSW) / (SST + MSW); can be negative, returned unclamped.
+groups.omegaSquared()   // ≈ 0.744
+```
+
+```swift
+// Signal detection (1.8.0): sensitivity (d′) and response bias (c) from four counts.
+let memory = SignalDetection(hits: 32, misses: 8, falseAlarms: 6, correctRejections: 34)
+print(memory)
+// SignalDetection: d′ = 1.816, c = 0.092 (hit rate 0.800, false-alarm rate 0.150)
+
+// .logLinear (default) adds 0.5 to every cell; .extremesOnly adjusts only rates of 0 or 1.
+let handCalculation = SignalDetection(
+    hits: 32, misses: 8, falseAlarms: 6, correctRejections: 34, correction: .extremesOnly
+)
+handCalculation.dPrime   // ≈ 1.878, z(0.80) − z(0.15)
 ```
 
 ```swift
@@ -520,6 +577,8 @@ pValues.adjustedPValues(method: .benjaminiHochberg)  // ≈ [0.03, 0.06, 0.06, 0
 
 Direction: for `welchTTest`, `pairedTTest` and the two-sample `proportionTest`, the alternative describes `self` relative to `other`. `.greater` means `self` is larger. For `correlationTest(with:)` the alternative describes the correlation itself: `.greater` means positive, `.less` means negative, and swapping the two arrays gives the same result. `correlationTest(with:)` tests Pearson's r: it assumes a roughly linear relationship and is sensitive to outliers and heavy skew, so use `spearmanTest(with:)` for data with outliers, a long tail, or only an ordering. Both are t approximations on `n - 2` degrees of freedom, as in SciPy. The chi-squared tests and `oneWayANOVA()` measure departure in one direction only, so their `alternative` is `nil`.
 
+`pairedPermutationTest` flips the sign of each difference, which is justified when the two conditions are exchangeable within a subject under the null (counterbalanced or randomized order). Its `statistic` is the mean difference in measurement units and `degreesOfFreedom` is `nil`. The Monte Carlo p-value is `(count + 1) / (iterations + 1)`, so it is never zero. Exact values match SciPy `permutation_test(permutation_type="samples")`. It returns `nil` when every difference is zero or `iterations` is not positive. `omegaSquared()` returns `nil` under the same conditions as `oneWayANOVA()`. `SignalDetection` traps (precondition) on negative counts or zero signal or noise trials. It never returns infinite values, because the correction keeps both rates strictly inside `(0, 1)`.
+
 Failure modes (all return `nil`, never trap): fewer than two observations; every value identical (no standard error, no within-group variance); a non-finite value; mismatched lengths for `pairedTTest` and `correlationTest`; fewer than three pairs, or a correlation of exactly 1 or -1, for `correlationTest` and `spearmanTest`; a table that is not 2×2 or has an empty margin, for `fisherExactTest`; an empty array or a value outside `[0, 1]`, for `adjustedPValues`; cohensD on fewer than two values or no variation; a hypothesized proportion outside `(0, 1)`; a chi-squared table with fewer than two rows or columns or a zero margin; `expectedProportions` that do not match the counts or do not sum to 1. The chi-squared and proportion approximations are reliable when expected counts are at least about 5 (chi-squared) or both successes and failures reach about 10 (proportions); the library does not enforce that, so check it.
 
 P-values are read from the lower tail (`2·P(T ≤ -|t|)`), the chi-squared upper tail uses the regularized upper incomplete gamma function directly, and the F upper tail uses the complementary incomplete beta, so very small p-values keep their relative precision instead of rounding to zero. The Pearson, Spearman and Fisher tests are checked against SciPy's `pearsonr`, `spearmanr` and `fisher_exact`, and the adjustments against `false_discovery_control`. Verified against reference implementations to better than 1e-9 in `Tests/QuiverTests/HypothesisTestTests.swift` and `FDistributionTests.swift`.
@@ -562,9 +621,9 @@ Returned by `LinearRegression.summary(features:targets:confidenceLevel:)`. Throw
 
 Returned by every test in Hypothesis Tests and Confidence Intervals. Fields:
 
-- `kind: HypothesisTest.Kind` — `.oneSampleT`, `.welchT`, `.pairedT`, `.oneProportion`, `.twoProportion`, `.chiSquaredIndependence`, `.chiSquaredGoodnessOfFit`, `.oneWayANOVA`, `.pearsonCorrelationT`, `.spearmanT`, `.fisherExact`
-- `statistic: Double` — `t`, `z`, `χ²` or `F`, depending on `kind`; for `.fisherExact` it is `X`, the top-left count
-- `degreesOfFreedom: Double?` — `nil` for the proportion tests; the numerator degrees of freedom for ANOVA; non-integer for Welch
+- `kind: HypothesisTest.Kind` — `.oneSampleT`, `.welchT`, `.pairedT`, `.oneProportion`, `.twoProportion`, `.chiSquaredIndependence`, `.chiSquaredGoodnessOfFit`, `.oneWayANOVA`, `.pearsonCorrelationT`, `.spearmanT`, `.fisherExact`, `.pairedPermutation` (1.8.0)
+- `statistic: Double` — `t`, `z`, `χ²` or `F`, depending on `kind`; for `.fisherExact` it is `X`, the top-left count; for `.pairedPermutation` it is `d̄`, the mean difference
+- `degreesOfFreedom: Double?` — `nil` for the proportion tests and the permutation test; the numerator degrees of freedom for ANOVA; non-integer for Welch
 - `denominatorDegreesOfFreedom: Double?` — ANOVA only
 - `pValue: Double`
 - `alternative: HypothesisTest.Alternative?` — `.twoSided`, `.greater`, `.less`; `nil` for chi-squared and ANOVA
@@ -895,6 +954,14 @@ for fold in folds {
 `kFoldIndices(k:seed:)` returns index sets, not sliced data — so a scaler can fit on the training indices alone and validation rows never leak into the fit. Bounds: `2 ≤ k ≤ count`. Every position is validated exactly once across the `k` folds; fold sizes differ by at most one. After cross-validation picks the best configuration, retrain that choice on the full dataset before deploying.
 
 ```swift
+// Grouped k-fold (1.8.0) — every row of a group lands in the same validation fold
+let participants = ["p01", "p01", "p02", "p02", "p03", "p03"]   // any Hashable
+let grouped = trials.groupedKFoldIndices(groups: participants, k: 3, seed: 42)
+```
+
+`groupedKFoldIndices(groups:k:seed:)` answers "does the model generalize to new people?" Row-level folds put trials from one participant on both sides of a split, so they only measure performance on people the model has already seen. Distinct groups are shuffled once and divided into `k` near-equal blocks of groups, so folds balance group count rather than row count. Indices are ascending within each set. Bounds: `2 ≤ k ≤ distinct groups`; `groups.count` must equal the array's count (precondition). Fit preprocessing inside each fold, as with `kFoldIndices`.
+
+```swift
 // Class balance — inspect and correct imbalance before training a classifier
 let counts = labels.classDistribution()        // [Int: Int] — samples per label
 let ratio = labels.imbalanceRatio()             // Double? — largest class ÷ smallest (nil if empty)
@@ -935,6 +1002,27 @@ predictions.precision(actual: truth)   // Double?
 predictions.recall(actual: truth)      // Double?
 predictions.f1Score(actual: truth)     // Double?
 ```
+
+### Score-based metrics (1.8.0)
+
+```swift
+// Called on [Double] scores or probabilities, never on hard labels
+let scores = [0.9, 0.8, 0.7, 0.6, 0.55, 0.4, 0.3, 0.2]
+let actual = [1, 1, 0, 1, 0, 1, 0, 0]
+
+scores.rocAUC(actual: actual)    // Double? — 0.8125
+scores.logLoss(actual: actual)   // Double  — ≈ 0.542; 0.5 everywhere scores log 2 ≈ 0.693
+
+if let curve = scores.rocCurve(actual: actual) {   // ROCCurve?
+    print(curve)
+    // ROCCurve: 9 points, AUC 0.812 (4 positive, 4 negative)
+    for point in curve {
+        point.falsePositiveRate; point.truePositiveRate; point.threshold   // threshold nil at (0, 0)
+    }
+}
+```
+
+`ROCCurve` conforms to `Sequence` over `ROCCurve.Point` and carries `points`, `auc`, `positiveCount`, and `negativeCount`. Tied scores enter together as one diagonal step, so `auc` equals the probability that a positive outscores a negative with ties counted as one half. It matches scikit-learn `roc_auc_score`, and `roc_curve(drop_intermediate=False)` gives the same points. `rocCurve` and `rocAUC` return `nil` when either class is absent. `logLoss` clamps to `[1e-15, 1 − 1e-15]` and traps (precondition) on empty input, mismatched lengths, or probabilities outside `[0, 1]`. All three take `positiveLabel:` (default `1`), like the label metrics.
 
 ## Regression Metrics
 

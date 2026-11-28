@@ -21,7 +21,8 @@ import Foundation
 /// change when the test does. The t-tests (`tTest(against:alternative:)`,
 /// `welchTTest(against:alternative:)`, `pairedTTest(against:alternative:)`), the proportion
 /// tests (`proportionTest(against:alternative:)`), the chi-squared tests
-/// (`chiSquaredTest()`) and the analysis of variance (`oneWayANOVA()`) each fill in
+/// (`chiSquaredTest()`), the analysis of variance (`oneWayANOVA()`) and the paired
+/// permutation test (`pairedPermutationTest(against:alternative:iterations:seed:)`) each fill in
 /// the fields that apply to them and leave the rest `nil`.
 ///
 /// The p-value answers one question: if the null hypothesis were true, how often would
@@ -75,6 +76,8 @@ public struct HypothesisTest: Equatable, Codable, Sendable, CustomStringConverti
         case spearmanT
         /// An exact test of association in a 2×2 table, using the hypergeometric distribution.
         case fisherExact
+        /// A sign-flip permutation test of the mean of paired differences against zero.
+        case pairedPermutation
     }
 
     /// The direction of the alternative hypothesis for a test that has one.
@@ -90,15 +93,18 @@ public struct HypothesisTest: Equatable, Codable, Sendable, CustomStringConverti
     /// The procedure that produced this result.
     public let kind: Kind
 
-    /// The value of the test statistic: `t`, `z`, `χ²`, `F`, or `X` for a Fisher exact test, depending on ``kind``.
+    /// The value of the test statistic: `t`, `z`, `χ²`, `F`, `X` for a Fisher exact test, or `d̄`
+    /// for a paired permutation test, depending on ``kind``.
     ///
     /// For a Fisher exact test the statistic is the count in the top-left cell of the table, which
-    /// follows the hypergeometric distribution under the null hypothesis.
+    /// follows the hypergeometric distribution under the null hypothesis. For a paired permutation
+    /// test it is the mean of the paired differences, in the units of the measurements.
     public let statistic: Double
 
     /// The degrees of freedom, or the numerator degrees of freedom for an F-test.
     ///
-    /// `nil` for the proportion tests, whose z statistic has no degrees of freedom. A Welch
+    /// `nil` for the proportion tests, whose z statistic has no degrees of freedom, and for the
+    /// paired permutation test, which compares against its own resampled distribution. A Welch
     /// t-test reports a non-integer value.
     public let degreesOfFreedom: Double?
 
@@ -197,6 +203,7 @@ public struct HypothesisTest: Equatable, Codable, Sendable, CustomStringConverti
         case .pearsonCorrelationT: return "Pearson correlation test"
         case .spearmanT: return "Spearman correlation test"
         case .fisherExact: return "Fisher exact test"
+        case .pairedPermutation: return "paired permutation test"
         }
     }
 
@@ -208,6 +215,7 @@ public struct HypothesisTest: Equatable, Codable, Sendable, CustomStringConverti
         case .oneProportion, .twoProportion: return "z"
         case .chiSquaredIndependence, .chiSquaredGoodnessOfFit: return "χ²"
         case .oneWayANOVA: return "F"
+        case .pairedPermutation: return "d̄"
         }
     }
 

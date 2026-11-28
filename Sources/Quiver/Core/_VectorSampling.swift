@@ -211,4 +211,78 @@ internal enum _Sampling {
 
         return folds
     }
+
+    /// Partitions sample indices into `k` train/validation folds that never split a group.
+    ///
+    /// Collects the distinct groups in order of first appearance, shuffles that list once with
+    /// the seeded generator, and divides it into `k` contiguous, near-equal blocks of groups.
+    /// Each block's samples form one fold's validation set; that fold's training set is every
+    /// other sample. Every sample lands in exactly one validation set, and no group ever has
+    /// samples on both sides of a fold. Fold sizes are balanced by group count, so they differ
+    /// in sample count when groups differ in size.
+    ///
+    /// Indices inside each training and validation set are returned in ascending order.
+    ///
+    /// - Parameters:
+    ///   - groups: The group of each sample, such as a participant identifier. Must be non-empty.
+    ///   - k: The number of folds. Must be at least 2 and at most the number of distinct groups.
+    ///   - seed: A UInt64 seed for reproducible shuffling.
+    /// - Returns: An array of `k` named tuples `(train: [Int], validation: [Int])`,
+    ///   each holding sample indices into a parallel data array.
+    static func groupedKFoldIndices<G: Hashable>(
+        groups: [G],
+        k: Int,
+        seed: UInt64
+    ) -> [(train: [Int], validation: [Int])] {
+        precondition(!groups.isEmpty, "Groups array must not be empty")
+        precondition(k >= 2, "Fold count k must be at least 2, got \(k)")
+
+        // Distinct groups in order of first appearance, so the result depends only on the
+        // data order and the seed, never on hash ordering.
+        var orderedGroups: [G] = []
+        var groupPosition: [G: Int] = [:]
+        for group in groups where groupPosition[group] == nil {
+            groupPosition[group] = orderedGroups.count
+            orderedGroups.append(group)
+        }
+        let groupCount = orderedGroups.count
+        precondition(k <= groupCount,
+            "Fold count k (\(k)) cannot exceed the number of distinct groups (\(groupCount))")
+
+        // Shuffle the group positions once, then assign contiguous blocks of groups to folds.
+        var rng = SeededRandomNumberGenerator(seed: seed)
+        let shuffled = (0..<groupCount).shuffled(using: &rng)
+        let baseSize = groupCount / k
+        let remainder = groupCount % k
+
+        var foldOfGroup = [Int](repeating: 0, count: groupCount)
+        var start = 0
+        for fold in 0..<k {
+            let foldSize = baseSize + (fold < remainder ? 1 : 0)
+            for position in shuffled[start..<(start + foldSize)] {
+                foldOfGroup[position] = fold
+            }
+            start += foldSize
+        }
+
+        // Route each sample to its group's fold, keeping ascending index order.
+        var validationSets = [[Int]](repeating: [], count: k)
+        for (index, group) in groups.enumerated() {
+            guard let position = groupPosition[group] else { continue }
+            validationSets[foldOfGroup[position]].append(index)
+        }
+
+        var folds: [(train: [Int], validation: [Int])] = []
+        folds.reserveCapacity(k)
+        for fold in 0..<k {
+            var train = [Int]()
+            train.reserveCapacity(groups.count - validationSets[fold].count)
+            for other in 0..<k where other != fold {
+                train.append(contentsOf: validationSets[other])
+            }
+            train.sort()
+            folds.append((train: train, validation: validationSets[fold]))
+        }
+        return folds
+    }
 }

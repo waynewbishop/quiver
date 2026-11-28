@@ -187,7 +187,48 @@ public extension Array where Element: FloatingPoint {
         let vector = _Vector(elements: self)
         return vector.median()
     }
-    
+
+    /// Returns the median absolute deviation: the median distance of each value from the median.
+    ///
+    /// The median absolute deviation measures spread the way `median()` measures center. It
+    /// takes the median, measures how far every value sits from it, and returns the median of
+    /// those distances. A few extreme values barely move it, while they can inflate the standard
+    /// deviation considerably. Comparing the two on the same data shows how much of the apparent
+    /// spread comes from a handful of unusual observations.
+    ///
+    /// By default the result is the raw median distance, in the units of the data. Pass
+    /// `scaled: true` to multiply it by `1.4826`, the factor that makes it estimate the standard
+    /// deviation when the data come from a normal distribution. Use the scaled form when
+    /// comparing against `standardDeviation()`.
+    ///
+    /// Example:
+    /// ```swift
+    /// import Quiver
+    ///
+    /// let reactionTimes = [512.0, 498.0, 530.0, 545.0, 505.0, 521.0, 1480.0]
+    ///
+    /// reactionTimes.medianAbsoluteDeviation()               // 16.0
+    /// reactionTimes.medianAbsoluteDeviation(scaled: true)   // ≈ 23.72
+    /// reactionTimes.standardDeviation()                     // ≈ 363.75, inflated by one slow trial
+    /// ```
+    ///
+    /// - Parameter scaled: Whether to multiply by `1.4826` so the result estimates the standard
+    ///   deviation of normally distributed data. Defaults to `false`.
+    /// - Complexity: O(*n* log *n*) where *n* is the number of elements.
+    /// - Returns: The median absolute deviation, or `nil` if the array is empty.
+    func medianAbsoluteDeviation(scaled: Bool = false) -> Element? where Element: BinaryFloatingPoint {
+        guard let center = self.median() else { return nil }
+        var distances = [Element]()
+        distances.reserveCapacity(self.count)
+        for value in self {
+            distances.append(abs(value - center))
+        }
+        guard let deviation = distances.median() else { return nil }
+        // 1 / Φ⁻¹(0.75): the ratio of the standard deviation to the MAD for a normal distribution.
+        let normalConsistency = Element(1.482602218505602)
+        return scaled ? deviation * normalConsistency : deviation
+    }
+
     /// Returns the variance of all elements in the array.
     ///
     /// Variance measures how far values spread from the mean. It is computed as the
