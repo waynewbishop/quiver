@@ -58,19 +58,17 @@ final class SendableTests: XCTestCase {
     }
 
     func testExperimentAnalysisTypesSendableAcrossTaskBoundary() async {
-        let detection = SignalDetection(hits: 8, misses: 2, falseAlarms: 3, correctRejections: 7)
         let curve = [0.2, 0.9].rocCurve(actual: [0, 1])
         let svd = [[3.0, 0.0], [4.0, 5.0]].singularValueDecomposed()
         let fit = [[1.0, 0.0], [0.0, 1.0]].leastSquares([1.0, 2.0])
 
         let result = await Task {
-            return (detection.dPrime, curve?.auc, svd.singularValues.count, fit.rank)
+            return (curve?.auc, svd.singularValues.count, fit.rank)
         }.value
 
-        XCTAssertGreaterThan(result.0, 0)
-        XCTAssertEqual(result.1, 1.0)
+        XCTAssertEqual(result.0, 1.0)
+        XCTAssertEqual(result.1, 2)
         XCTAssertEqual(result.2, 2)
-        XCTAssertEqual(result.3, 2)
     }
 
     func testRetrievalTypesSendableAcrossTaskBoundary() async {

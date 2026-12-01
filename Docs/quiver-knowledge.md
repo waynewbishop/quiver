@@ -519,19 +519,6 @@ groups.omegaSquared()   // ≈ 0.744
 ```
 
 ```swift
-// Signal detection (1.8.0): sensitivity (d′) and response bias (c) from four counts.
-let memory = SignalDetection(hits: 32, misses: 8, falseAlarms: 6, correctRejections: 34)
-print(memory)
-// SignalDetection: d′ = 1.816, c = 0.092 (hit rate 0.800, false-alarm rate 0.150)
-
-// .logLinear (default) adds 0.5 to every cell; .extremesOnly adjusts only rates of 0 or 1.
-let handCalculation = SignalDetection(
-    hits: 32, misses: 8, falseAlarms: 6, correctRejections: 34, correction: .extremesOnly
-)
-handCalculation.dPrime   // ≈ 1.878, z(0.80) − z(0.15)
-```
-
-```swift
 // Proportion tests on [Bool]: normal approximation, no continuity correction
 let clicks = [Bool](repeating: true, count: 14) + [Bool](repeating: false, count: 6)
 clicks.proportionTest(against: 0.5)
@@ -577,7 +564,7 @@ pValues.adjustedPValues(method: .benjaminiHochberg)  // ≈ [0.03, 0.06, 0.06, 0
 
 Direction: for `welchTTest`, `pairedTTest` and the two-sample `proportionTest`, the alternative describes `self` relative to `other`. `.greater` means `self` is larger. For `correlationTest(with:)` the alternative describes the correlation itself: `.greater` means positive, `.less` means negative, and swapping the two arrays gives the same result. `correlationTest(with:)` tests Pearson's r: it assumes a roughly linear relationship and is sensitive to outliers and heavy skew, so use `spearmanTest(with:)` for data with outliers, a long tail, or only an ordering. Both are t approximations on `n - 2` degrees of freedom, as in SciPy. The chi-squared tests and `oneWayANOVA()` measure departure in one direction only, so their `alternative` is `nil`.
 
-`pairedPermutationTest` flips the sign of each difference, which is justified when the two conditions are exchangeable within a subject under the null (counterbalanced or randomized order). Its `statistic` is the mean difference in measurement units and `degreesOfFreedom` is `nil`. The Monte Carlo p-value is `(count + 1) / (iterations + 1)`, so it is never zero. Exact values match SciPy `permutation_test(permutation_type="samples")`. It returns `nil` when every difference is zero or `iterations` is not positive. `omegaSquared()` returns `nil` under the same conditions as `oneWayANOVA()`. `SignalDetection` traps (precondition) on negative counts or zero signal or noise trials. It never returns infinite values, because the correction keeps both rates strictly inside `(0, 1)`.
+`pairedPermutationTest` flips the sign of each difference, and its exact form requires all 2ⁿ sign patterns to be equally likely under the null; independently randomizing each subject's condition order can justify that, while fixed counterbalancing alone does not. Its `statistic` is the mean difference in measurement units and `degreesOfFreedom` is `nil`. The Monte Carlo p-value is `(count + 1) / (iterations + 1)`, so it is never zero. Exact values match SciPy `permutation_test(permutation_type="samples")`. It returns `nil` when every difference is zero or `iterations` is not positive. `omegaSquared()` returns `nil` under the same conditions as `oneWayANOVA()`.
 
 Failure modes (all return `nil`, never trap): fewer than two observations; every value identical (no standard error, no within-group variance); a non-finite value; mismatched lengths for `pairedTTest` and `correlationTest`; fewer than three pairs, or a correlation of exactly 1 or -1, for `correlationTest` and `spearmanTest`; a table that is not 2×2 or has an empty margin, for `fisherExactTest`; an empty array or a value outside `[0, 1]`, for `adjustedPValues`; cohensD on fewer than two values or no variation; a hypothesized proportion outside `(0, 1)`; a chi-squared table with fewer than two rows or columns or a zero margin; `expectedProportions` that do not match the counts or do not sum to 1. The chi-squared and proportion approximations are reliable when expected counts are at least about 5 (chi-squared) or both successes and failures reach about 10 (proportions); the library does not enforce that, so check it.
 

@@ -114,6 +114,56 @@ final class SingularValueDecompositionTests: XCTestCase {
         }
     }
 
+    func testVeryLargeEntriesDoNotOverflowConvergenceCheck() {
+        // Regression: the squared column norms overflowed and the solver reported convergence
+        // with [1.414e100, 1e100]. The exact values are the golden ratio φ and 1/φ, times 1e100.
+        let phi = (1.0 + 5.0.squareRoot()) / 2.0
+        let svd = [[1e100, 1e100], [0.0, 1e100]].singularValueDecomposed()
+        XCTAssertTrue(svd.converged)
+        XCTAssertEqual(svd.singularValues[0] / (phi * 1e100), 1.0, accuracy: 1e-12)
+        XCTAssertEqual(svd.singularValues[1] / (1e100 / phi), 1.0, accuracy: 1e-12)
+    }
+
+    func testVeryLargeAndVerySmallScalesMatchUnitScale() {
+        // Scaling a matrix scales its singular values and leaves its vectors unchanged.
+        let unit = [[1.0, 1.0], [0.0, 1.0]].singularValueDecomposed()
+        for scale in [1e-200, 1e-160, 1e160, 1e300] {
+            let scaled = [[scale, scale], [0.0, scale]].singularValueDecomposed()
+            XCTAssertTrue(scaled.converged)
+            for k in 0..<2 {
+                XCTAssertEqual(scaled.singularValues[k] / (unit.singularValues[k] * scale), 1.0, accuracy: 1e-12)
+                for i in 0..<2 {
+                    XCTAssertEqual(scaled.rightSingularVectors[k][i], unit.rightSingularVectors[k][i], accuracy: 1e-12)
+                    XCTAssertEqual(scaled.leftSingularVectors[k][i], unit.leftSingularVectors[k][i], accuracy: 1e-12)
+                }
+            }
+        }
+    }
+
+    func testSubnormalEntriesStayFinite() {
+        let tiny = Double.leastNonzeroMagnitude * 4.0
+        let svd = [[tiny, 0.0], [0.0, tiny / 2.0]].singularValueDecomposed()
+        XCTAssertTrue(svd.singularValues.allSatisfy { $0.isFinite })
+        XCTAssertEqual(svd.singularValues, [tiny, tiny / 2.0])
+    }
+
+    func testLeastSquaresAtLargeScaleMatchesUnitScale() {
+        let design = [[1.0, 2.0], [1.0, 4.0], [1.0, 6.0], [1.0, 8.0]]
+        let scores = [65.0, 71.0, 80.0, 86.0]
+        var scaledDesign = design
+        for i in 0..<scaledDesign.count {
+            for j in 0..<scaledDesign[i].count {
+                scaledDesign[i][j] *= 1e150
+            }
+        }
+        let unit = design.leastSquares(scores)
+        let scaled = scaledDesign.leastSquares(scores)
+        XCTAssertEqual(scaled.rank, 2)
+        for k in 0..<2 {
+            XCTAssertEqual(scaled.solution[k] * 1e150 / unit.solution[k], 1.0, accuracy: 1e-10)
+        }
+    }
+
     func testRankDeficientMatrix() {
         let matrix = [[1.0, 2.0, 3.0], [4.0, 5.0, 9.0], [7.0, 8.0, 15.0]]
         let svd = matrix.singularValueDecomposed()

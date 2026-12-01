@@ -45,6 +45,7 @@ Quiver provides developers the tools to work with data directly. It works at the
 - <doc:Probability-Primer>
 - <doc:Central-Limit-Theorem>
 - <doc:Inferential-Statistics-Primer>
+- <doc:Cognitive-Science-Primer>
 - <doc:Calculus-Primer>
 - <doc:Optimization-Primer>
 - <doc:Regularization-Primer>
@@ -58,6 +59,7 @@ Quiver provides developers the tools to work with data directly. It works at the
 ### Matrices
 - <doc:Shape-And-Size>
 - <doc:Matrix-Operations>
+- <doc:Singular-Value-Decomposition>
 - <doc:Broadcasting-Operations>
 - <doc:Array-Generation>
 - <doc:Random-Number-Generation>
@@ -77,6 +79,7 @@ Quiver provides developers the tools to work with data directly. It works at the
 - <doc:Identifying-A-Distribution>
 - <doc:Correlation>
 - <doc:Hypothesis-Testing>
+- <doc:Experiment-Analysis>
 - <doc:Random-Sampling>
 
 ### Data Preparation

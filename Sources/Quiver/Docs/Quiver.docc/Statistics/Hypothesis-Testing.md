@@ -75,7 +75,7 @@ print(result)
 // Optional(HypothesisTest: paired t-test, t = 3.989, df = 7, p = 0.0026)
 ```
 
-The same call compares two models. Score each on the same cross-validation folds, put the scores in two arrays, and the paired test says whether one model's advantage is larger than fold-to-fold noise.
+The same call can compare two models scored on the same held-out examples, such as one score per test subject. Scores from cross-validation folds need more care: the folds share most of their training data, so the scores are not independent, and a plain paired t-test on them overstates the evidence and raises the false-positive rate.
 
 ### Testing a correlation
 
@@ -265,7 +265,7 @@ Holm's method controls the chance of making any false discovery, so it is the sa
 
 ### When a test returns nil
 
-Each test returns `nil` instead of an unreliable number. That happens for fewer than two observations, for data with no variation at all, for values that are not finite, for paired arrays of different lengths, for a correlation test on fewer than three pairs or on a perfect correlation, for a Fisher test on a table that is not 2×2 or has an empty margin, for adjusted p-values outside `[0, 1]`, for a hypothesized proportion outside `(0, 1)`, and for a table with an empty row or column. We unwrap the result the same way we unwrap `mean()`, so a degenerate input becomes a branch in our code rather than a silent `NaN`.
+Each test returns `nil` instead of an unreliable number. That happens for fewer than two observations, for data with no variation at all, for values that are not finite, for paired arrays of different lengths, for a correlation test on fewer than three pairs or on a perfect correlation, for a Fisher test on a table that is not 2×2 or has an empty margin, for adjusted p-values outside `[0, 1]`, for a hypothesized proportion outside `(0, 1)`, and for a table with an empty row or column. We unwrap the result the same way we unwrap `mean()`, so an input that cannot support the test becomes a branch in our code rather than a silent `NaN`.
 
 > Experiment: **The Quiver Notebook** is the right place to watch a p-value respond to the data. Run `tTest(against:)` on the session times with the baseline set to `242`, `245`, `248`, and `250`, and watch the p-value climb past `0.05` somewhere near `245`. Then change one session time to `300` and see how a single outlier moves both the statistic and the interval. See <doc:Quiver-Notebook>.
 

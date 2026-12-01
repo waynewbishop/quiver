@@ -12,7 +12,7 @@ This primer covers the core patterns: training a model inside a task, keeping lo
 
 ### What Sendable means for Quiver
 
-A type that is safe to move between tasks has no shared mutable state to protect. The Swift compiler verifies this property through a protocol called `Sendable`. When the compiler sees a `Sendable` value crossing a task boundary, it knows the value can be handed off without coordination. Every public type in Quiver conforms to `Sendable`, which is why a fitted model can flow cleanly from a background task to the caller without any extra ceremony.
+A type that is safe to move between tasks has no shared mutable state to protect. The Swift compiler verifies this property through a protocol called `Sendable`. When the compiler sees a `Sendable` value crossing a task boundary, it knows the value can be handed off without coordination. Every public model and value type in Quiver conforms to `Sendable`, which is why a fitted model can flow cleanly from a background task to the caller without any extra ceremony. Two cases are narrower. The generic retrieval types, `EmbeddingIndex` and its results, are `Sendable` when their label type is. The `Classifier` and `Regressor` protocols do not require `Sendable`, so a value stored as `any Classifier` is not `Sendable` on its own, while the concrete model inside it is.
 
 ```swift
 import Quiver
@@ -51,7 +51,7 @@ func trainClassifier(features: [[Double]], labels: [Int]) async -> KNearestNeigh
 }
 ```
 
-This is the default pattern for training in response to a user action, a file load, or a network response. The caller marks the call site with `await`, and the work runs without blocking the caller's thread.
+This is the default pattern for training in response to a user action, a file load, or a network response. The caller marks the call site with `await`. Where the work runs depends on the toolchain. Before Swift 6.2, a plain `async` function like this one runs on the shared concurrent executor, off the caller's thread. From Swift 6.2, with the setting that makes such functions run on the caller's actor enabled, it stays on the caller, which can be the main thread. Marking the function `@concurrent` on Swift 6.2 or later keeps the work off the caller, and the `Task.detached` pattern in the next section does the same on any toolchain.
 
 ```swift
 let model = await trainClassifier(features: data, labels: labels)

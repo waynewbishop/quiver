@@ -51,6 +51,9 @@ import Foundation
 public struct HypothesisTest: Equatable, Codable, Sendable, CustomStringConvertible {
 
     /// The procedure that produced a ``HypothesisTest``.
+    ///
+    /// > Note: This enumeration gains cases as Quiver adds tests. Include a `default`
+    /// > case when you switch over it so your code keeps compiling in later releases.
     public enum Kind: String, Equatable, Codable, Sendable {
         /// A t-test of one sample mean against a hypothesized value.
         case oneSampleT

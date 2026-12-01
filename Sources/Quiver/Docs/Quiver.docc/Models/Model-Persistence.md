@@ -150,11 +150,11 @@ func loadClassifier(from url: URL) async throws -> KNearestNeighbors {
     return try JSONDecoder().decode(KNearestNeighbors.self, from: data)
 }
 
-// Call from anywhere — main actor, background task, detached task
+// Callable from any context: main actor, background task, or detached task
 let classifier = try await loadClassifier(from: modelURL)
 ```
 
-This is the natural pattern for apps that load a pre-trained model at startup: decode it off the main thread, hand the result to the view layer, and start predicting. The fitted model behaves the same whether it was just trained or just decoded: immutable, thread-safe, and ready to use.
+This is the natural pattern for apps that load a pre-trained model at startup: decode it, hand the result to the view layer, and start predicting. Marking the function `async` does not by itself guarantee the decoding leaves the main thread. From Swift 6.2, with caller isolation enabled, it runs on the caller. For a large model file, mark the function `@concurrent` on Swift 6.2 or later, or wrap the decoding in `Task.detached`, as shown in <doc:Concurrency-Primer>. The fitted model behaves the same whether it was just trained or just decoded: immutable, thread-safe, and ready to use.
 
 > Note: For the full set of concurrency patterns (training inside a task, long-running fits, and SwiftUI integration), see <doc:Concurrency-Primer>.
 

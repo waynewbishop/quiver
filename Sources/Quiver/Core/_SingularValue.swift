@@ -37,6 +37,13 @@ internal enum _SingularValue {
     /// A column whose norm is exactly zero has no direction of its own, so its left singular
     /// vector is completed by Gram–Schmidt against the standard basis, keeping the set orthonormal.
     ///
+    /// Before the sweeps, the matrix is scaled by a power of two so its largest entry has magnitude
+    /// in `[1, 2)`, and the singular values are scaled back at the end. Multiplying by a power of
+    /// two is exact, and the rotations do not depend on scale, so the singular vectors are
+    /// unchanged. Without it, the squared column norms in the convergence test overflow for
+    /// entries near `1e77` and underflow for entries near `1e-162`, and the solver can report
+    /// convergence on a wrong answer.
+    ///
     /// The caller is responsible for validating shape: the input must be a non-empty rectangular
     /// matrix of finite values with `m ≥ n`. `singularValueDecomposed()` performs that validation
     /// and handles the `m < n` case by decomposing the transpose.
@@ -53,6 +60,26 @@ internal enum _SingularValue {
 
         // Columns of A — shape [n × m] — so each rotation touches two contiguous arrays.
         var columns = matrix.transposed()
+
+        // Scale by a power of two so the largest entry lies in [1, 2). The squared norms below
+        // then stay far from overflow and underflow whatever the magnitude of the input.
+        var largestEntry = 0.0
+        for column in columns {
+            for value in column {
+                largestEntry = Swift.max(largestEntry, abs(value))
+            }
+        }
+        var scaleExponent = 0
+        if largestEntry > 0.0 {
+            // Clamped so both scale factors stay finite, including for subnormal input.
+            scaleExponent = Swift.min(Swift.max(Int(largestEntry.exponent), -1022), 1022)
+            let downScale = Double(sign: .plus, exponent: -scaleExponent, significand: 1.0)
+            for j in 0..<n {
+                for i in 0..<m {
+                    columns[j][i] *= downScale
+                }
+            }
+        }
 
         // Columns of V, initialized to the identity — shape [n × n].
         var rightColumns = [[Double]](repeating: [Double](repeating: 0.0, count: n), count: n)
@@ -130,9 +157,12 @@ internal enum _SingularValue {
         right.reserveCapacity(n)
         var zeroPositions = [Int]()
 
+        // Undo the power-of-two scaling: singular values scale with the matrix, vectors do not.
+        let upScale = Double(sign: .plus, exponent: scaleExponent, significand: 1.0)
+
         for j in order {
             let sigma = norms[j]
-            values.append(sigma)
+            values.append(sigma * upScale)
             right.append(rightColumns[j])
             if sigma > 0.0 {
                 var unit = [Double](repeating: 0.0, count: m)

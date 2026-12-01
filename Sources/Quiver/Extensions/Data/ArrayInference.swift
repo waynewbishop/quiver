@@ -158,9 +158,10 @@ public extension Array where Element == Double {
     /// p-value. The statistic on the result is the mean difference itself, in the units of the
     /// measurements.
     ///
-    /// Flipping signs is justified when the two measurements of each subject are exchangeable
-    /// under the null hypothesis, for example when the order of the conditions was
-    /// counterbalanced or randomized.
+    /// This exact test requires all `2ⁿ` sign patterns to be equally likely under the null
+    /// hypothesis. Independently randomizing the condition order for each subject can justify
+    /// that reference distribution. A fixed counterbalancing scheme alone does not; a test should
+    /// then follow the actual assignment scheme.
     ///
     /// Example:
     /// ```swift
