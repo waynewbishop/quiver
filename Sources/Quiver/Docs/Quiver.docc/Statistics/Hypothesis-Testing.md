@@ -4,9 +4,13 @@ Asking whether a difference is real, with tests that all return the same result.
 
 ## Overview
 
-A **hypothesis test** asks whether the pattern in a sample is the kind of scatter chance alone would produce. We state a **null hypothesis**, such as "the average session is 240 seconds" or "the two routes take the same time," then measure how surprising our data would be if that statement were true. The measure is the **p-value**, and a small one is evidence against the null hypothesis. The <doc:Inferential-Statistics-Primer> builds this idea from the ground up with a t-test written by hand; this article covers the tests Quiver runs in a single call.
+A **hypothesis test** asks whether the pattern in a sample is the kind of scatter chance alone would produce. We state a null hypothesis, such as "the average session is 240 seconds" or "the two routes take the same time," then measure how surprising our data would be if that statement were true. The measure is the **p-value**, and a small one is evidence against the null hypothesis. The <doc:Inferential-Statistics-Primer> builds this idea from the ground up with a t-test written by hand; this article covers the tests Quiver runs in a single call.
 
 Every test returns the same type, `HypothesisTest`, so the code that reads a result does not change when the test does. It carries the test statistic, the degrees of freedom, the p-value, and the direction of the alternative hypothesis. Each test is a method on the array that holds the data, and each returns `nil` when the data cannot support the test, so a missing result is something we handle rather than a crash.
+
+Choosing a test starts with the data we hold and the question we ask of it. Each path below ends at the method that runs the test, and each test has its own section later in this article.
+
+![A three-column chooser that maps the data we have and the question we ask to a test. Measurements: one sample against a target value uses tTest(against:), two paired samples use pairedTTest(against:), two independent groups use welchTTest(against:), and three or more groups use oneWayANOVA(). Two measured variables: a straight-line relationship uses correlationTest(with:), and a rising or falling one on ranks uses spearmanTest(with:). Yes or no outcomes: one share against a target and two groups' shares both use proportionTest(against:). Counts in categories: one variable against expected shares uses chiSquaredTest(expectedProportions:), two variables in a table use the table's chiSquaredTest(), and a 2×2 table with small counts uses fisherExactTest()](diagram-hypothesis-test-chooser)
 
 ### Comparing a mean with a target
 
