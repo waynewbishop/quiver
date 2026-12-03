@@ -690,14 +690,23 @@ internal enum _Inference {
         let n = differences.count
         guard n >= 2, iterations > 0, differences.allSatisfy({ $0.isFinite }) else { return nil }
 
+        // With every difference zero, every sign pattern gives the same sum.
+        let largest = differences.reduce(0.0) { Swift.max($0, abs($1)) }
+        guard largest > 0.0 else { return nil }
+
+        // Correctness: two differences near Double.greatestFiniteMagnitude overflow when summed,
+        // and the infinite sum reported p = 0 where the exact answer is 0.5. Dividing by the power
+        // of two at the largest difference's binary exponent is exact, puts every value at or below
+        // 2 in magnitude, and leaves the comparisons between sums unchanged.
+        let scale = Double(sign: .plus, exponent: largest.exponent, significand: 1.0)
+        let scaled = differences.map { $0 / scale }
+
         var observedSum = 0.0
         var absoluteSum = 0.0
-        for difference in differences {
+        for difference in scaled {
             observedSum += difference
             absoluteSum += abs(difference)
         }
-        // With every difference zero, every sign pattern gives the same sum.
-        guard absoluteSum > 0.0 else { return nil }
         let tolerance = 1e-12 * absoluteSum
 
         // Returns whether a permuted sum is at least as extreme as the observed one.
@@ -719,7 +728,7 @@ internal enum _Inference {
                 var permutedSum = 0.0
                 for i in 0..<n {
                     let flipped = (pattern >> i) & 1 == 1
-                    permutedSum += flipped ? -differences[i] : differences[i]
+                    permutedSum += flipped ? -scaled[i] : scaled[i]
                 }
                 if isAtLeastAsExtreme(permutedSum) {
                     extremeCount += 1
@@ -733,7 +742,7 @@ internal enum _Inference {
                 var permutedSum = 0.0
                 for i in 0..<n {
                     let flipped = Bool.random(using: &generator)
-                    permutedSum += flipped ? -differences[i] : differences[i]
+                    permutedSum += flipped ? -scaled[i] : scaled[i]
                 }
                 if isAtLeastAsExtreme(permutedSum) {
                     extremeCount += 1
@@ -743,7 +752,7 @@ internal enum _Inference {
         }
 
         return HypothesisTest(
-            kind: .pairedPermutation, statistic: observedSum / Double(n), degreesOfFreedom: nil,
+            kind: .pairedPermutation, statistic: observedSum / Double(n) * scale, degreesOfFreedom: nil,
             pValue: Swift.min(1.0, pValue), alternative: alternative
         )
     }

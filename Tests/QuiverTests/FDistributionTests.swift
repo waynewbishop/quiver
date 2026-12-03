@@ -166,4 +166,21 @@ final class FDistributionTests: XCTestCase {
         XCTAssertNil(Distributions.chiSquared.quantile(p: 1.0, df: 5))
         XCTAssertNil(Distributions.chiSquared.quantile(p: -0.1, df: 5))
     }
+
+    // MARK: - Release audit regressions
+
+    func testCDFRejectsNaN() {
+        XCTAssertNil(Distributions.f.cdf(x: .nan, df1: 2, df2: 2))
+    }
+
+    // With df1 = df2 = 2 the CDF is x / (1 + x), so the quantile is p / (1 - p).
+    func testQuantileKeepsRelativePrecisionInTheLowerTail() {
+        for p in [1e-15, 1e-10, 1e-6] {
+            let expected = p / (1.0 - p)
+            guard let quantile = Distributions.f.quantile(p: p, df1: 2, df2: 2) else {
+                return XCTFail("quantile returned nil for p = \(p)")
+            }
+            XCTAssertEqual(quantile / expected, 1.0, accuracy: 1e-9)
+        }
+    }
 }

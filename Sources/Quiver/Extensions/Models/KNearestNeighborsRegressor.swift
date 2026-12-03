@@ -107,6 +107,9 @@ public struct KNearestNeighborsRegressor: Regressor, Codable, CustomStringConver
         precondition(k > 0, "k must be positive")
         precondition(k <= features.count,
             "k (\(k)) cannot exceed the number of training samples (\(features.count))")
+        let featureCount = features[0].count
+        precondition(features.allSatisfy { $0.count == featureCount },
+            "Every training sample must have \(featureCount) features")
 
         return KNearestNeighborsRegressor(
             trainingFeatures: features,
@@ -188,5 +191,59 @@ public struct KNearestNeighborsRegressor: Regressor, Codable, CustomStringConver
             weightSum += neighborWeight
         }
         return weightedTotal / weightSum
+    }
+}
+
+// MARK: - Codable
+
+extension KNearestNeighborsRegressor {
+
+    // The same keys the synthesized conformance wrote, so saved models still load.
+    private enum CodingKeys: String, CodingKey {
+        case trainingFeatures, trainingTargets, k, metric, weight, featureCount
+    }
+
+    /// Decodes a fitted model, validating the same invariants as fitting.
+    ///
+    /// The synthesized decoder would accept a payload that `fit` rejects, such as `k` of 0, which
+    /// predicts NaN, or rows of different lengths, which trap at prediction. This decoder rejects
+    /// any payload that breaks the rules of ``fit(features:targets:k:metric:weight:)``.
+    ///
+    /// - Parameter decoder: The decoder to read from.
+    /// - Throws: `DecodingError.dataCorrupted` naming the violated invariant.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let trainingFeatures = try container.decode([[Double]].self, forKey: .trainingFeatures)
+        let trainingTargets = try container.decode([Double].self, forKey: .trainingTargets)
+        let k = try container.decode(Int.self, forKey: .k)
+        let metric = try container.decode(DistanceMetric.self, forKey: .metric)
+        let weight = try container.decode(VoteWeight.self, forKey: .weight)
+        let featureCount = try container.decode(Int.self, forKey: .featureCount)
+
+        guard !trainingFeatures.isEmpty else {
+            throw DecodingError.dataCorruptedError(forKey: .trainingFeatures, in: container,
+                debugDescription: "trainingFeatures must not be empty")
+        }
+        guard trainingTargets.count == trainingFeatures.count else {
+            throw DecodingError.dataCorruptedError(forKey: .trainingTargets, in: container,
+                debugDescription: "trainingTargets has \(trainingTargets.count) entries but there are \(trainingFeatures.count) training samples")
+        }
+        guard k >= 1, k <= trainingFeatures.count else {
+            throw DecodingError.dataCorruptedError(forKey: .k, in: container,
+                debugDescription: "k must be between 1 and the number of training samples (\(trainingFeatures.count)), got \(k)")
+        }
+        guard trainingFeatures.allSatisfy({ $0.count == featureCount }) else {
+            throw DecodingError.dataCorruptedError(forKey: .trainingFeatures, in: container,
+                debugDescription: "every training sample must have featureCount (\(featureCount)) features")
+        }
+
+        self.init(
+            trainingFeatures: trainingFeatures,
+            trainingTargets: trainingTargets,
+            k: k,
+            metric: metric,
+            weight: weight,
+            featureCount: featureCount
+        )
     }
 }

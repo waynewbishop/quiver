@@ -636,9 +636,9 @@ public enum Distributions: Sendable {
         ///   - df1: The numerator degrees of freedom. Must be positive.
         ///   - df2: The denominator degrees of freedom. Must be positive.
         /// - Returns: The cumulative probability at `x`, or `nil` if either degrees-of-freedom
-        ///   value is not positive or the computation produces a non-finite result.
+        ///   value is not positive, `x` is NaN, or the computation produces a non-finite result.
         public static func cdf(x: Double, df1: Double, df2: Double) -> Double? {
-            guard df1 > 0, df2 > 0 else { return nil }
+            guard df1 > 0, df2 > 0, !x.isNaN else { return nil }
             if x <= 0 { return 0.0 }
             if x == Double.infinity { return 1.0 }
             let scaled = df1 * x
@@ -693,10 +693,29 @@ public enum Distributions: Sendable {
             }
             if expandIterations >= 200 { return nil }
 
+            // Correctness: a lower-tail p such as 1e-15 has a quantile far below 1. Bisecting
+            // from [0, 1] with an absolute stopping rule ends near 5e-13, hundreds of times too
+            // large. Halving the bracket down until the CDF falls below p gives a lower bound
+            // of the same magnitude as the answer, so the relative stopping rule holds.
+            if lo == 0.0 {
+                var shrinkIterations = 0
+                while shrinkIterations < 1100 {
+                    let candidate = 0.5 * hi
+                    guard candidate > 0.0 else { break }
+                    guard let cdfCandidate = cdf(x: candidate, df1: df1, df2: df2) else { return nil }
+                    if cdfCandidate < p {
+                        lo = candidate
+                        break
+                    }
+                    hi = candidate
+                    shrinkIterations += 1
+                }
+            }
+
             let tolerance = 1e-12
             for _ in 0..<200 {
                 let mid = 0.5 * (lo + hi)
-                if hi - lo < tolerance * Swift.max(1.0, abs(mid)) { break }
+                if hi - lo < tolerance * abs(mid) { break }
                 guard let cdfMid = cdf(x: mid, df1: df1, df2: df2) else { return nil }
                 if cdfMid < p {
                     lo = mid

@@ -55,6 +55,18 @@ final class KNearestNeighborsRegressorTests: XCTestCase {
         XCTAssertEqual(model.predict([[1.0]])[0], 15.0, accuracy: 1e-12)
     }
 
+    // Regression: roundoff put [1,1,1] a hair below zero cosine distance and [3,3,3] a hair
+    // above, so only one same-direction match was averaged and the prediction was 30, not 20.
+    func testCosineSameDirectionMatchesAreAllAveraged() {
+        let features = [[1.0, 1.0, 1.0], [3.0, 3.0, 3.0]]
+        let targets = [10.0, 30.0]
+        let model = KNearestNeighborsRegressor.fit(
+            features: features, targets: targets, k: 2, metric: .cosine, weight: .distance
+        )
+        XCTAssertEqual(model.predict([[1.0, 1.0, 1.0]])[0], 20.0, accuracy: 1e-12)
+        XCTAssertEqual(model.predict([[2.0, 2.0, 2.0]])[0], 20.0, accuracy: 1e-12)
+    }
+
     func testMetricsMatchReference() {
         let queries = [[2.5, 2.5], [4.5, 4.5], [1.0, 2.0]]
 
@@ -220,4 +232,38 @@ final class KNearestNeighborsRegressorTests: XCTestCase {
 
     // MARK: - Preconditions are exercised in the type's contract: empty, mismatched, and bad k
     // all trap by design, matching `KNearestNeighbors`, so they are documented rather than run.
+
+    // MARK: - Decoding
+
+    func testDecodingRoundTripsAFittedModel() throws {
+        let model = KNearestNeighborsRegressor.fit(features: sqft, targets: prices, k: 2, weight: .distance)
+        let data = try JSONEncoder().encode(model)
+        XCTAssertEqual(try JSONDecoder().decode(KNearestNeighborsRegressor.self, from: data), model)
+    }
+
+    func testDecodingRejectsInvalidK() throws {
+        let model = KNearestNeighborsRegressor.fit(features: sqft, targets: prices, k: 2)
+        let data = try JSONEncoder().encode(model)
+        for badK in [0, sqft.count + 1] {
+            guard var payload = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                return XCTFail("could not read the encoded payload")
+            }
+            payload["k"] = badK
+            let corrupted = try JSONSerialization.data(withJSONObject: payload)
+            XCTAssertThrowsError(try JSONDecoder().decode(KNearestNeighborsRegressor.self, from: corrupted))
+        }
+    }
+
+    func testDecodingRejectsRaggedTrainingRows() throws {
+        let model = KNearestNeighborsRegressor.fit(features: sqft, targets: prices, k: 2)
+        let data = try JSONEncoder().encode(model)
+        guard var payload = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              var rows = payload["trainingFeatures"] as? [[Double]] else {
+            return XCTFail("could not read the encoded payload")
+        }
+        rows[1].append(1.0)
+        payload["trainingFeatures"] = rows
+        let corrupted = try JSONSerialization.data(withJSONObject: payload)
+        XCTAssertThrowsError(try JSONDecoder().decode(KNearestNeighborsRegressor.self, from: corrupted))
+    }
 }

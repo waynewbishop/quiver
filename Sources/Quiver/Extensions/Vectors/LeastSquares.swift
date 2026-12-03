@@ -102,14 +102,20 @@ public extension Array where Element == [Double] {
     ///
     /// - Parameters:
     ///   - b: The right-hand side, one value per row.
-    ///   - tolerance: Singular values at or below this are treated as zero. Pass `nil`, the
-    ///     default, for `max(m, n) · ε · σ_max`.
+    ///   - tolerance: Singular values at or below this are treated as zero. Must be finite and
+    ///     not negative, the same contract as ``SingularValueDecomposition/rank(tolerance:)``.
+    ///     Pass `nil`, the default, for `max(m, n) · ε · σ_max`.
     /// - Returns: The least-squares solution with its rank and residual.
     /// - Complexity: Dominated by ``singularValueDecomposed()``.
     func leastSquares(_ b: [Double], tolerance: Double? = nil) -> LeastSquaresSolution {
         precondition(self.count == b.count,
             "Right-hand side length (\(b.count)) must equal the number of rows (\(self.count))")
         precondition(b.allSatisfy { $0.isFinite }, "Right-hand side values must all be finite")
+        if let tolerance {
+            // A negative cutoff would count a zero singular value toward the rank and divide by it.
+            precondition(tolerance.isFinite && tolerance >= 0.0,
+                "Tolerance (\(tolerance)) must be finite and not negative")
+        }
 
         let decomposition = self.singularValueDecomposed()
         let cutoff = tolerance ?? _SingularValue.defaultTolerance(

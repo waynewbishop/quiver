@@ -107,10 +107,14 @@ public struct SingularValueDecomposition: Codable, CustomStringConvertible, Equa
     /// matrix.singularValueDecomposed().rank()  // 2
     /// ```
     ///
-    /// - Parameter tolerance: Singular values at or below this count as zero. Pass `nil`, the
-    ///   default, for `max(m, n) · ε · σ_max`.
+    /// - Parameter tolerance: Singular values at or below this count as zero. Must be finite and
+    ///   not negative. Pass `nil`, the default, for `max(m, n) · ε · σ_max`.
     /// - Returns: The number of singular values above the tolerance.
     public func rank(tolerance: Double? = nil) -> Int {
+        if let tolerance {
+            precondition(tolerance.isFinite && tolerance >= 0.0,
+                "Tolerance (\(tolerance)) must be finite and not negative")
+        }
         let cutoff = tolerance ?? _SingularValue.defaultTolerance(
             singularValues: singularValues, rowCount: rowCount, columnCount: columnCount
         )
@@ -163,6 +167,68 @@ public struct SingularValueDecomposition: Codable, CustomStringConvertible, Equa
             }
         }
         return result
+    }
+}
+
+// MARK: - Codable
+
+extension SingularValueDecomposition {
+
+    // The same keys the synthesized conformance wrote, so saved archives still load.
+    private enum CodingKeys: String, CodingKey {
+        case singularValues, leftSingularVectors, rightSingularVectors
+        case rowCount, columnCount, sweepsUsed, converged
+    }
+
+    /// Decodes a decomposition, validating its shapes.
+    ///
+    /// The synthesized decoder would accept a payload with missing or short singular vectors,
+    /// and ``reconstructed(rank:)`` would then trap reading them. This decoder rejects any
+    /// payload whose vectors disagree with its singular values or matrix shape.
+    ///
+    /// - Parameter decoder: The decoder to read from.
+    /// - Throws: `DecodingError.dataCorrupted` naming the violated invariant.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let singularValues = try container.decode([Double].self, forKey: .singularValues)
+        let left = try container.decode([[Double]].self, forKey: .leftSingularVectors)
+        let right = try container.decode([[Double]].self, forKey: .rightSingularVectors)
+        let rowCount = try container.decode(Int.self, forKey: .rowCount)
+        let columnCount = try container.decode(Int.self, forKey: .columnCount)
+        let sweepsUsed = try container.decode(Int.self, forKey: .sweepsUsed)
+        let converged = try container.decode(Bool.self, forKey: .converged)
+
+        guard rowCount >= 1, columnCount >= 1 else {
+            throw DecodingError.dataCorruptedError(forKey: .rowCount, in: container,
+                debugDescription: "rowCount and columnCount must be positive, got \(rowCount) × \(columnCount)")
+        }
+        guard singularValues.count <= Swift.min(rowCount, columnCount),
+              singularValues.allSatisfy({ $0.isFinite && $0 >= 0.0 }) else {
+            throw DecodingError.dataCorruptedError(forKey: .singularValues, in: container,
+                debugDescription: "singularValues must be finite, not negative, and at most min(rowCount, columnCount) long")
+        }
+        guard left.count == singularValues.count, left.allSatisfy({ $0.count == rowCount }) else {
+            throw DecodingError.dataCorruptedError(forKey: .leftSingularVectors, in: container,
+                debugDescription: "leftSingularVectors must hold \(singularValues.count) vectors of \(rowCount) entries")
+        }
+        guard right.count == singularValues.count, right.allSatisfy({ $0.count == columnCount }) else {
+            throw DecodingError.dataCorruptedError(forKey: .rightSingularVectors, in: container,
+                debugDescription: "rightSingularVectors must hold \(singularValues.count) vectors of \(columnCount) entries")
+        }
+        guard sweepsUsed >= 0 else {
+            throw DecodingError.dataCorruptedError(forKey: .sweepsUsed, in: container,
+                debugDescription: "sweepsUsed must not be negative, got \(sweepsUsed)")
+        }
+
+        self.init(
+            singularValues: singularValues,
+            leftSingularVectors: left,
+            rightSingularVectors: right,
+            rowCount: rowCount,
+            columnCount: columnCount,
+            sweepsUsed: sweepsUsed,
+            converged: converged
+        )
     }
 }
 

@@ -310,4 +310,25 @@ final class SingularValueDecompositionTests: XCTestCase {
         let decoded = try JSONDecoder().decode(LeastSquaresSolution.self, from: JSONEncoder().encode(fit))
         XCTAssertEqual(decoded, fit)
     }
+
+    // MARK: - Release audit regressions
+
+    func testDecodingRoundTripsAValidDecomposition() throws {
+        let decomposition = [[3.0, 1.0], [1.0, 3.0], [0.0, 2.0]].singularValueDecomposed()
+        let data = try JSONEncoder().encode(decomposition)
+        XCTAssertEqual(try JSONDecoder().decode(SingularValueDecomposition.self, from: data), decomposition)
+    }
+
+    func testDecodingRejectsMissingSingularVectors() throws {
+        let decomposition = [[3.0, 1.0], [1.0, 3.0], [0.0, 2.0]].singularValueDecomposed()
+        let data = try JSONEncoder().encode(decomposition)
+        guard var payload = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              var left = payload["leftSingularVectors"] as? [[Double]] else {
+            return XCTFail("could not read the encoded payload")
+        }
+        left.removeLast()
+        payload["leftSingularVectors"] = left
+        let corrupted = try JSONSerialization.data(withJSONObject: payload)
+        XCTAssertThrowsError(try JSONDecoder().decode(SingularValueDecomposition.self, from: corrupted))
+    }
 }

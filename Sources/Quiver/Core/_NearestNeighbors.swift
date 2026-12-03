@@ -51,7 +51,15 @@ internal enum _NearestNeighbors {
                 magB += b[i] * b[i]
             }
             let denom = Foundation.sqrt(magA) * Foundation.sqrt(magB)
-            return denom > 0 ? 1.0 - dot / denom : 1.0
+            guard denom > 0 else { return 1.0 }
+            let cosineDistance = 1.0 - dot / denom
+            // Correctness: two vectors pointing the same way can land a few ulps either side
+            // of zero, such as [1,1,1] at -2e-16 and [3,3,3] at +2e-16 from the same query.
+            // Distance weighting averages only exact zeros, so a split like that would drop one
+            // of two equal matches. Anything within the rounding error of an n-term dot product
+            // counts as the same direction, and the result stays inside the metric's [0, 2] range.
+            let tolerance = Double(a.count + 2) * Double.ulpOfOne
+            return cosineDistance <= tolerance ? 0.0 : Swift.min(cosineDistance, 2.0)
         case .manhattan:
             var sum = 0.0
             for i in 0..<a.count {

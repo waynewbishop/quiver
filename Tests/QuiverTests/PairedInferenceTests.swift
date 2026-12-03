@@ -193,4 +193,19 @@ final class PairedInferenceTests: XCTestCase {
         XCTAssertEqual([4.0].medianAbsoluteDeviation(), 0.0)
         XCTAssertEqual([Float(1.0), 2.0, 3.0, 4.0, 100.0].medianAbsoluteDeviation(), 1.0)
     }
+
+    // MARK: - Release audit regressions
+
+    // Two differences at the largest finite value overflowed the sum, which reported p = 0.
+    // Of the four sign patterns, two reach the observed magnitude, so the exact p is 0.5.
+    func testPairedPermutationSurvivesLargestFiniteDifferences() {
+        let largest = Double.greatestFiniteMagnitude
+        let first = [largest, largest]
+        let second = [0.0, 0.0]
+        guard let result = first.pairedPermutationTest(against: second, seed: 1) else {
+            return XCTFail("pairedPermutationTest returned nil")
+        }
+        XCTAssertEqual(result.pValue, 0.5, accuracy: 1e-12)
+        XCTAssertEqual(result.statistic, largest)
+    }
 }
