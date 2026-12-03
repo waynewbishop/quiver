@@ -192,7 +192,7 @@ Both forms are reliable when every expected count is at least about five, and ne
 
 ### Testing a small table exactly
 
-The chi-squared test relies on an approximation that is unreliable when counts are small, and a table with a zero cell breaks it. `fisherExactTest()` avoids the approximation. With the row and column totals fixed, it computes the probability of the observed 2×2 table and of every table no more likely, from the hypergeometric distribution. Ten animals, eight of the treated and one of the untreated improving:
+The chi-squared test relies on an approximation that is unreliable when the expected counts are small, below about five in any cell. `fisherExactTest()` avoids the approximation. With the row and column totals fixed, it computes the probability of the observed 2×2 table and of every table no more likely, from the hypergeometric distribution. Sixteen animals, eight of the ten treated and one of the six untreated improving:
 
 ```swift
 import Quiver

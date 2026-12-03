@@ -69,10 +69,10 @@ Interval width scales as `1 / √n` through the `SE` formula. Doubling `n` shrin
 The standard errors, p-values, and confidence intervals above are computed assuming the data meets the Gauss-Markov conditions plus residual normality:
 
 - **Linearity in parameters.** The model `y = θ₀ + θ₁x₁ + ...` is correctly specified. The features can be transformed (squared, logged, multiplied) before fitting, but the relationship between the features as supplied and the target must be linear.
-- **Independence.** The training rows are independent observations. Time-series data, repeated measurements on the same subject, and clustered samples violate this assumption; the standard errors are too small when they do.
+- **Independence.** The training rows are independent observations. Time-series data, repeated measurements on the same subject, and clustered samples violate this assumption. When they do, the standard errors are usually too small, because correlated rows carry less information than their count suggests.
 - **Constant residual variance** (homoscedasticity). The spread of the residuals does not depend on the predicted value. Heteroscedastic residuals (funnel shapes when plotted against the fitted values) make standard errors silently wrong.
 - **No perfect collinearity.** The feature columns are linearly independent. Quiver enforces this hard: `fit` throws `MatrixError.singular` when `XᵀX` cannot be inverted. Near-singularity (very high condition number) does not throw, but it inflates standard errors without warning.
-- **Normally distributed residuals.** Required for the t-distribution to be the right reference distribution for `β / SE`. The normality assumption is the most forgiving of the five: even modestly large samples satisfy it asymptotically through the central limit theorem applied to the coefficient estimator.
+- **Normally distributed residuals.** Required for the t-distribution to be the right reference distribution for `β / SE`. The normality assumption is the most forgiving of the five. Residuals that aren't normal stay that way at any sample size, but the coefficient estimates themselves tend toward a normal distribution as `n` grows, so in large samples the p-values and intervals hold approximately. In small samples, normality matters.
 
 Visual diagnostics for these assumptions (residuals-vs-fitted plots, Q-Q plots, leverage statistics) are not part of the Quiver surface yet. They remain on the roadmap. Until they ship, the assumptions are stated for the reader to check against the underlying data by hand.
 
@@ -95,7 +95,7 @@ The same singular-matrix condition that makes `fit` throw also makes `summary` t
 
 The vocabulary here — standard error, t-statistic, p-value, confidence interval, degrees of freedom — is the foundation of sample-to-population reasoning. The <doc:Inferential-Statistics-Primer> covers that foundation in general terms, including the distinction between point estimates and interval estimates, the role of the sampling distribution, and the conditions under which a test's stated error rate is the actual long-run rate. For the model that produces the fit read here, see <doc:Linear-Regression>. For the iterative optimizer that fits the models with no closed form (<doc:Gradient-Descent> and <doc:Logistic-Regression>), see <doc:Gradient-Descent>.
 
-> Experiment: **The Quiver Notebook** is the right place to watch standard errors widen as `n` shrinks. Fit a regression on the full dataset and print the summary; then refit on the first half of the rows and compare. Every standard error grows by roughly `√2`; every interval widens by the same factor; every p-value rises. The relationship between sample size and confidence is the most concrete in regression. See <doc:Quiver-Notebook>.
+> Experiment: **The Quiver Notebook** is the right place to watch standard errors widen as `n` shrinks. Fit a regression on the full dataset and print the summary; then refit on the first half of the rows and compare. When the first half resembles the whole, each standard error grows by roughly `√2`, each interval widens by about the same factor, and the p-values tend to rise. The relationship between sample size and confidence is the most concrete in regression. See <doc:Quiver-Notebook>.
 
 ## Topics
 
