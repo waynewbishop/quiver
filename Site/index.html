@@ -383,6 +383,7 @@ v.<span style="color:var(--k-keyword)">normalized</span>  <span class="ok">// [0
 <span style="color:var(--k-comment)">// See the rational form</span>
 v.<span style="color:var(--k-keyword)">normalized</span>.<span style="color:var(--k-keyword)">asFractions</span>()  <span class="ok">// [3/5, 4/5]</span></div>
     </div>
+    <p class="whylink"><a href="documentation/quiver/singular-value-decomposition">Read about Singular Value Decomposition and least squares ›</a></p>
   </div>
 </section>
 
@@ -455,7 +456,7 @@ v.<span style="color:var(--k-keyword)">normalized</span>.<span style="color:var(
       <div class="tile"><div class="k">Codable</div><h3>Train once, ship it.</h3><p>Every stored property is a basic Swift type, so models encode to JSON with no extra code. Save one to disk and load it on the next launch without retraining.</p><p class="tilelink"><a href="documentation/quiver/model-persistence">Read about Model Persistence ›</a></p></div>
       <div class="tile"><div class="k">Failure in the return type</div><h3>The signature says how much care a fit needs.</h3>
 <pre><span class="kw">try</span> LinearRegression.fit(...)    <span class="c">// can fail</span>
-KNearestNeighbors.fit(...)       <span class="c">// cannot fail</span>
+KNearestNeighbors.fit(...)       <span class="c">// nonthrowing, with preconditions</span>
 [Double].polyfit(...)            <span class="c">// nil on failure</span></pre></div>
     </div>
 
@@ -464,24 +465,26 @@ KNearestNeighbors.fit(...)       <span class="c">// cannot fail</span>
         <div><dt>LinearRegression</dt><dd>Ordinary least squares, with a full summary of coefficients, standard errors and confidence intervals.</dd></div>
         <div><dt>Ridge</dt><dd>Linear regression with an L2 penalty that keeps correlated features in check.</dd></div>
         <div><dt>GradientDescent</dt><dd>Fits a linear model iteratively, one step down the loss at a time.</dd></div>
-        <div><dt>Polynomial</dt><dd>Curve fitting with <code>polyfit</code>, plus analytic derivatives.</dd></div>
+        <div><dt>KNearestNeighborsRegressor</dt><dd>Predicts a number by averaging the targets of the closest training examples, optionally weighted by distance.</dd></div>
       </dl></div>
       <div class="family"><h3>Classification <code>Classifier</code></h3><dl>
         <div><dt>LogisticRegression</dt><dd>Predicts class probabilities through the logistic function.</dd></div>
-        <div><dt>GaussianNaiveBayes</dt><dd>A probabilistic classifier built on per-class feature statistics.</dd></div>
+        <div><dt>GaussianNaiveBayes</dt><dd>A probabilistic classifier for continuous measurements, built on per-class means and variances.</dd></div>
+        <div><dt>BernoulliNaiveBayes</dt><dd>A probabilistic classifier for yes or no features, built on how often each one appears in each class.</dd></div>
         <div><dt>KNearestNeighbors</dt><dd>Labels a point by the vote of its closest training examples.</dd></div>
       </dl></div>
       <div class="family"><h3>Unsupervised</h3><dl>
         <div><dt>KMeans</dt><dd>Groups unlabeled points into <i>k</i> clusters, reproducible with a seed.</dd></div>
         <div><dt>PCA</dt><dd>Reduces dimensions along the directions of greatest variance.</dd></div>
       </dl></div>
-      <div class="family"><h3>Workflow</h3><dl>
+      <div class="family"><h3>Tools</h3><dl>
         <div><dt>StandardScaler · Pipeline</dt><dd>Standardize features and chain preprocessing with a model.</dd></div>
         <div><dt>ResidualModel</dt><dd>Wraps any regressor and reports the gap between prediction and observation.</dd></div>
         <div><dt>ConfusionMatrix · ClassificationReport</dt><dd>Evaluation that prints as a readable report.</dd></div>
+        <div><dt>Polynomial</dt><dd>Curve fitting with <code>polyfit</code>, plus analytic derivatives.</dd></div>
       </dl></div>
     </div>
-    <p class="protonote">Models share their prediction interface through two protocols. Code written against <code>Regressor</code> accepts <code>LinearRegression</code>, <code>Ridge</code> and <code>GradientDescent</code> interchangeably, and code written against <code>Classifier</code> does the same for every classifier.</p>
+    <p class="protonote">Models share their prediction interface through two protocols. Code written against <code>Regressor</code> accepts <code>LinearRegression</code>, <code>Ridge</code>, <code>GradientDescent</code> and <code>KNearestNeighborsRegressor</code> interchangeably, and code written against <code>Classifier</code> does the same for every classifier.</p>
   </div>
 </section>
 
@@ -509,6 +512,7 @@ Distributions.t.<span style="color:var(--k-keyword)">quantile</span>(p: <span st
 <span style="color:var(--k-comment)">// 95% confidence interval: about 245 to 255 seconds</span></div><p class="tilelink"><a href="documentation/quiver/inferential-statistics-primer">Read the Inferential Statistics Primer ›</a></p></div>
     </div>
     <p class="beyond"><b>Beyond the basics,</b> the same arrays reduce gene expression to its principal components, update a diagnosis with Bayes’ theorem, compare exposure and outcome in a contingency table, and build confidence intervals by resampling.</p>
+    <p class="beyond"><b>Testing and experiments.</b> <a href="documentation/quiver/hypothesis-testing" style="color:var(--accent-paper);text-decoration:none">Hypothesis Testing</a> runs t-tests, analysis of variance, and proportion, chi-squared and Fisher exact tests, all returning the same result type. <a href="documentation/quiver/experiment-analysis" style="color:var(--accent-paper);text-decoration:none">Experiment Analysis</a> compares paired measurements, scores a classifier with ROC AUC, and keeps each participant’s trials together during cross-validation.</p>
   </div>
 </section>
 
@@ -683,7 +687,7 @@ converged in 2 iterations (inertia: 0.77)</div></div>
     <div class="head center">
       <div class="eyebrow">Get started</div>
       <h2>Create something new.</h2>
-      <p class="lede">The documentation includes <b>nearly 70 articles</b> covering concepts, data preparation, training and implementation. Results are tested against established reference implementations.</p>
+      <p class="lede">The documentation runs from <b>conceptual primers to complete worked examples</b>, covering data preparation, training and implementation. Results are tested against established reference implementations.</p>
     </div>
     <div class="starts">
       <div class="start"><h3>Add the package</h3><p>Swift Package Manager.</p>

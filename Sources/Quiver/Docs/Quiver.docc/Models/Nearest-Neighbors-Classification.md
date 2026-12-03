@@ -1,10 +1,10 @@
-# K-Nearest Neighbors Classification
+# K-Nearest Neighbors
 
-Classify samples by finding the closest training examples.
+Classify samples or predict numbers by finding the closest training examples.
 
 ## Overview
 
-K-Nearest Neighbors is one of the most intuitive classification algorithms. Given a new sample, it finds the `k` closest points in the training data and predicts the most common label among them. Unlike models that compute parameters during fitting, KNN defers all computation to prediction time. This makes fit instantaneous but prediction proportionally slower as the training set grows. This makes Nearest Neighbors a "lazy learner," in contrast to `GaussianNaiveBayes` and `LinearRegression` that do their heavy work up front.
+K-Nearest Neighbors is one of the most intuitive algorithms in machine learning. Given a new sample, it finds the `k` closest points in the training data. For classification it predicts the most common label among them, and for regression it averages their targets. Unlike models that compute parameters during fitting, KNN defers all computation to prediction time. This makes fit instantaneous but prediction proportionally slower as the training set grows. This makes Nearest Neighbors a "lazy learner," in contrast to `GaussianNaiveBayes` and `LinearRegression` that do their heavy work up front.
 
 ### How it works
 
