@@ -38,6 +38,8 @@ b1.cosineOfAngle(with: b3)   // 0.9999999999999998 — the same line wearing a l
 
 The pair b₁ and b₂ is linearly independent. Neither is a multiple of the other, so each contributes a direction the other cannot reach. Their span is no longer a line but the entire plane. The pair b₁ and b₃ is dependent. Because b₃ was manufactured as `2.0 * b1`, its direction is already spoken for, and the span of the pair is still just b₁'s original line.
 
+![Two panels: b1 at [1, 3] and b2 at [2, 1] point in different directions and span the whole plane, while b1 and b3 at [2, 6] lie on one dashed line through the origin and span only that line](diagram-determinant-span)
+
 #### Basis and dimension
 
 A **basis** is a set of linearly independent vectors that span an entire space. The number of vectors in that basis defines the space's **dimension**. The pair b₁ and b₂ forms a basis for the 2D plane. The dependent pair b₁ and b₃ is not a basis at all—it merely offers two names for a single direction.
@@ -130,7 +132,7 @@ scale.determinant  // 15.0
 
 The original `1`×`1` unit square becomes a `3`×`5` rectangle with area `15`. The determinant captures this scaling factor directly. Every region in the original space is now `15` times larger.
 
-![A 1 by 1 unit square stretched by the matrix [[3, 0], [0, 5]] into a 3 by 5 rectangle, with the determinant 15 equal to the scaled area](diagram-determinant-scaling)
+![Two panels at the same scale: the unit square of area 1 with columns [1, 0] and [0, 1], then the 3 by 5 rectangle of area 15 that the matrix [[3, 0], [0, 5]] produces, with the unit square outlined for comparison](diagram-determinant-scaling)
 
 Adding a shear component tilts the rectangle into a leaning parallelogram. The shape leans, but the area does not change. Base times height still gives the same result:
 
@@ -147,6 +149,8 @@ let general = [[3.0, 1.0],
                [2.0, 5.0]]
 general.determinant  // 13.0 = (3 × 5) - (1 × 2)
 ```
+
+![Two panels at the same scale: the shear matrix leans the 3 by 5 rectangle into a parallelogram with columns [3, 2] and [0, 5] that keeps area 15, and the general matrix draws a parallelogram with columns [3, 2] and [1, 5] of area 13, equal to 3 × 5 − 1 × 2](diagram-determinant-shear)
 
 The sign matters. A negative determinant means the transformation flips orientation, like looking at space in a mirror. A rotation is the opposite case — it preserves both area and orientation, so its determinant is always `1`.
 
@@ -178,7 +182,7 @@ singular.determinant  // 0.0
 
 Both transformed basis vectors land on the line `y = x`. Every point in 2D space now maps onto that single line — an entire dimension of information is gone. We cannot rebuild the original 2D positions from a 1D line, so no inverse exists.
 
-![Both transformed basis vectors landing on the single line y = x, so the unit square flattens to zero area and the determinant is 0](diagram-determinant-singular)
+![Two panels at the same scale: the unit square of area 1, then both columns [1, 1] and [2, 2] lying on the line y = x, so the square flattens into the segment from [0, 0] to [3, 3] with area 0](diagram-determinant-singular)
 
 The same thing happens in larger matrices: when one row is a combination of the others, that row carries no new information, the determinant is zero, and the system has no unique solution — three unknowns, say, but only two independent equations.
 
@@ -245,6 +249,8 @@ nearlyOneLine.solve([4.0, 7.0])   // Optional([-96.00000000000034, 50.0000000000
 
 The search succeeds, but the answer relies on ninety-six negative copies of one vector fighting fifty copies of the other. The target is reachable, but only by having large, opposite contributions nearly cancel. The answer is so sensitive that a tiny change in the data rewrites it completely.
 
+![Two panels at the same scale: b1 at [1, 3] and b2 at [2, 1] span a parallelogram of area 5 and reach [4, 7] as 2 b1 plus 1 b2, while b2 slid to [2, 5.9] leaves a sliver of area 0.1 that reaches [4, 7] only as −96 b1 plus 50 b2](diagram-determinant-near-singular)
+
 The **condition number** measures this sensitivity. Exact zeros are rare in floating-point math — the interesting cases sit just short of collapse — and the condition number reports how close a matrix sits to that edge: how much a small change in the input can swing the result. A well-conditioned matrix amplifies small input changes only slightly. An ill-conditioned matrix amplifies them enormously:
 
 ```swift
@@ -277,7 +283,7 @@ Everything this primer measures is one property viewed from different sides. The
 
 > Important: For a square matrix `A`, the columns are linearly independent ⇔ the `determinant` is non-zero ⇔ `A` is **invertible** ⇔ `Ax = b` has exactly one solution for every `b` ⇔ the transformation **preserves dimension** ⇔ the `conditionNumber` is finite. Negate one statement and every other statement falls with it.
 
-The count these faces share has a name. **Rank** is the dimension of the span — the count of independent directions a set of vectors actually delivers. Two independent columns have rank `2` and span the plane; make one column a multiple of the other and the rank drops to `1`, and the pair spans only a line. Quiver exposes no `rank` property, so we read rank deficiency off its symptoms: a zero determinant, and a `solve(_:)` that returns `nil`.
+The count these faces share has a name. **Rank** is the dimension of the span — the count of independent directions a set of vectors actually delivers. Two independent columns have rank `2` and span the plane; make one column a multiple of the other and the rank drops to `1`, and the pair spans only a line. Quiver reads rank from the singular value decomposition: `singularValueDecomposed().rank()` counts the independent directions in any matrix, rectangular ones included, and <doc:Singular-Value-Decomposition> shows how. For a square matrix, rank deficiency also shows up as symptoms: a zero determinant, and a `solve(_:)` that returns `nil`.
 
 Where these faces earn their keep is model fitting. The <doc:Model-Interpretation-Primer> turns the condition number and the coefficients into a trust report for a fitted model, and the <doc:Regularization-Primer> shows how a penalty restores a solvable problem when the features are nearly dependent. One more face waits in the <doc:Eigenvalues-Primer>: the determinant is the product of the matrix's eigenvalues — the characteristic stretch factors that lead on to principal component analysis.
 

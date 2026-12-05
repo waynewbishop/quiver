@@ -18,7 +18,7 @@ Open a project in Xcode and navigate to **File → Add Package Dependencies**. I
 https://github.com/waynewbishop/quiver
 ```
 
-Set the dependency rule to **Up to Next Major Version** starting from `1.0.0`, then click **Add Package**. Xcode resolves and downloads the package automatically.
+Set the dependency rule to **Up to Next Major Version** starting from `1.8.0`, then click **Add Package**. Xcode resolves and downloads the package automatically.
 
 ### Adding Quiver to a Swift package
 
@@ -26,7 +26,7 @@ Add Quiver as a dependency in `Package.swift`:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/waynewbishop/quiver", from: "1.7.0")
+    .package(url: "https://github.com/waynewbishop/quiver", from: "1.8.0")
 ]
 ```
 

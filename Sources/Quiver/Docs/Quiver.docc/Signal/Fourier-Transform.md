@@ -47,7 +47,7 @@ let raw = [1.0, 0.5, -0.3, 0.8, 0.2]         // 5 samples
 let signal = raw.padded(toPowerOfTwo: 0.0)     // 8 samples, zero-padded
 ```
 
-Our convenience methods `fourierDominantFrequency(sampleRate:windowed:)` and `fourierSpectrum(sampleRate:windowed:)` manage padding internally.
+The convenience methods `powerSpectralDensity(sampleRate:windowed:)` and `fourierSpectrum(sampleRate:windowed:)` manage padding internally.
 
 ### Computing the spectrum
 
@@ -79,17 +79,17 @@ For real-valued signals, the upper half of the Fourier output mirrors the lower 
 
 ### Dominant frequency
 
-`fourierDominantFrequency(sampleRate:)` returns the frequency with the highest amplitude. For most applications (pitch detection, cadence extraction, or cycle identification) this single value is sufficient:
+`powerSpectralDensity(sampleRate:windowed:)` returns a `PowerSpectrum`, and its `dominantFrequency` is the frequency with the most power. For most applications (pitch detection, cadence extraction, or cycle identification) this single value is sufficient:
 
 ```swift
 import Quiver
 
 // One call with automatic padding and windowing
-let dominant = sensorData.fourierDominantFrequency(sampleRate: 1000.0, windowed: true)
-print("Primary cycle: \(dominant ?? 0) Hz")
+guard let psd = sensorData.powerSpectralDensity(sampleRate: 1000.0, windowed: true) else { return }
+print("Primary cycle: \(psd.dominantFrequency) Hz")
 ```
 
-The convenience overload with `windowed: true` applies a Hann window and pads to a power of two automatically.
+With `windowed: true` the method applies a Hann window and pads to a power of two automatically. The dominant frequency is the center of the strongest bin, and neighboring bins sit one sample rate divided by the padded length apart. A tone that falls between two bins is reported at the nearer one, so treat the result as an estimate from the FFT bins, accurate to within one bin width.
 
 ### Windowing
 
@@ -123,8 +123,8 @@ let signalMean = rrSignal.mean() ?? 0.0
 let centered = rrSignal - signalMean
 
 // Extract the dominant frequency and convert to breaths per minute
-let dominant = centered.fourierDominantFrequency(sampleRate: sampleRate, windowed: true)
-let breathsPerMinute = (dominant ?? 0) * 60.0  // 15.0
+guard let psd = centered.powerSpectralDensity(sampleRate: sampleRate, windowed: true) else { return }
+let breathsPerMinute = psd.dominantFrequency * 60.0  // 15.0
 ```
 
 ![R-R intervals oscillating around 1000 milliseconds with a four second period, beside a spectrum with a single peak at 0.25 Hz inside the 0.15 to 0.40 Hz respiratory band](diagram-fourier-breathing-rate)
@@ -150,8 +150,7 @@ Fourier methods are stateless functions on `[Double]` and do not modify their in
 - ``PowerSpectrum``
 
 ### Convenience
-- ``Swift/Array/fourierDominantFrequency(sampleRate:)``
-- ``Swift/Array/fourierDominantFrequency(sampleRate:windowed:)``
+- ``Swift/Array/powerSpectralDensity(sampleRate:windowed:)``
 - ``Swift/Array/fourierSpectrum(sampleRate:windowed:)``
 
 ### Inverse

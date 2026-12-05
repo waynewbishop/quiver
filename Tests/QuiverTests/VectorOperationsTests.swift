@@ -91,6 +91,40 @@ final class VectorOperationsTests: XCTestCase {
         XCTAssertNil([1.0, 2.0].correlation(with: [1.0]))
     }
 
+    func testCorrelationIsStableAtExtremeScales() throws {
+        let x = [1.0, 2.0, 3.0, 4.0]
+        let y = [1.0, 3.0, 2.0, 4.0]
+
+        // Every scale gives the same coefficient, 0.8. The old form returned 0.0 at 1e100
+        // because the product of the sums of squares overflowed, and infinity at 1e-100
+        // because the same product underflowed to zero.
+        for scale in [1e-150, 1e-100, 1.0, 1e100, 1e150] {
+            let scaledX = x.map { $0 * scale }
+            let scaledY = y.map { $0 * scale }
+            let r = try XCTUnwrap(scaledX.correlation(with: scaledY), "scale \(scale)")
+            XCTAssertEqual(r, 0.8, accuracy: 1e-12, "scale \(scale)")
+        }
+
+        // Float overflows far sooner, so a scale of 1e30 would break the old form.
+        let floatX: [Float] = [1, 2, 3, 4].map { $0 * 1e30 }
+        let floatY: [Float] = [1, 3, 2, 4].map { $0 * 1e30 }
+        let floatR = try XCTUnwrap(floatX.correlation(with: floatY))
+        XCTAssertEqual(floatR, 0.8, accuracy: 1e-5)
+
+        // The matrix form and the Panel form share the implementation.
+        let bigX = x.map { $0 * 1e100 }
+        let bigY = y.map { $0 * 1e100 }
+        let matrix = [bigX, bigY].correlationMatrix()
+        XCTAssertEqual(matrix[0][1], 0.8, accuracy: 1e-12)
+        let panel = Panel([("first", bigX), ("second", bigY)])
+        XCTAssertEqual(panel.correlationMatrix().matrix[0][1], 0.8, accuracy: 1e-12)
+    }
+
+    func testCorrelationReturnsNilForValuesThatAreNotFinite() {
+        XCTAssertNil([1.0, 2.0, .nan].correlation(with: [1.0, 2.0, 3.0]))
+        XCTAssertNil([1.0, 2.0, 3.0].correlation(with: [1.0, .infinity, 3.0]))
+    }
+
     func testCosineSimilarities() {
         let vectors = [
             [1.0, 0.0],      // Along x-axis

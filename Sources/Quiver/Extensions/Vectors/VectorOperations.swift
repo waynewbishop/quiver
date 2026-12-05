@@ -899,6 +899,9 @@ public extension Array where Element: FloatingPoint {
     /// The `ddof` parameter cancels in the ratio, so sample-versus-population standard
     /// deviation does not affect the result.
     ///
+    /// The computation rescales both vectors internally, so the result is correct whatever
+    /// the magnitude of the values, including data near `1e100` or `1e-100`.
+    ///
     /// Example:
     /// ```swift
     /// let x = [1.0, 2.0, 3.0, 4.0, 5.0]
@@ -921,19 +924,39 @@ public extension Array where Element: FloatingPoint {
         let meanX = self.reduce(0, +) / n
         let meanY = other.reduce(0, +) / n
 
-        var numerator: Element = 0
-        var denomX: Element = 0
-        var denomY: Element = 0
-
+        // Center both vectors and record the largest deviation in each. A value that is
+        // not finite makes the correlation undefined, so it returns nil as before.
+        var centeredX = [Element]()
+        var centeredY = [Element]()
+        centeredX.reserveCapacity(count)
+        centeredY.reserveCapacity(count)
+        var scaleX: Element = 0
+        var scaleY: Element = 0
         for i in 0..<count {
             let diffX = self[i] - meanX
             let diffY = other[i] - meanY
-            numerator += diffX * diffY
-            denomX += diffX * diffX
-            denomY += diffY * diffY
+            guard diffX.isFinite && diffY.isFinite else { return nil }
+            centeredX.append(diffX)
+            centeredY.append(diffY)
+            scaleX = Swift.max(scaleX, diffX.magnitude)
+            scaleY = Swift.max(scaleY, diffY.magnitude)
+        }
+        guard scaleX > 0 && scaleY > 0 else { return nil }
+
+        // Dividing by the largest deviation keeps every square at most 1, so the sums stay
+        // within range at any scale. Without it, the product of the two sums of squares
+        // overflows for values near 1e100 and underflows near 1e-100.
+        var numerator: Element = 0
+        var denomX: Element = 0
+        var denomY: Element = 0
+        for i in 0..<count {
+            let scaledX = centeredX[i] / scaleX
+            let scaledY = centeredY[i] / scaleY
+            numerator += scaledX * scaledY
+            denomX += scaledX * scaledX
+            denomY += scaledY * scaledY
         }
 
-        guard denomX > 0 && denomY > 0 else { return nil }
         return numerator / Foundation.sqrt(denomX * denomY)
     }
 

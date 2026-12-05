@@ -86,6 +86,14 @@ The right metric depends on the cost of errors in the specific domain. In recall
 
 The precision-recall trade-off is not fixed: we control it by moving the decision threshold. A probabilistic classifier outputs a confidence for each class, and a prediction becomes positive only when that confidence crosses a threshold. Raising the threshold means we predict positive only when very confident. On a fixed set of examples, raising it can only lower or preserve recall, while precision can move in either direction, though it usually rises. Lowering it casts a wider net, raising recall at the expense of precision. In Quiver this choice happens upstream at prediction time, because the metrics here take hard `[Int]` labels rather than probabilities. `GaussianNaiveBayes.predictProbabilities` returns per-class confidences, and that is where we would apply a threshold to convert probabilities into the labels these metrics evaluate.
 
+### Scoring before a threshold is chosen
+
+Every metric above grades one threshold. The confusion matrix counts the labels a single cutoff produced, and precision, recall, and F1 follow from those counts. Two other measures grade the scores themselves, before any cutoff is picked. The ROC curve from `rocCurve(actual:positiveLabel:)` sweeps every threshold at once, and each of its points is the true positive rate (recall) and false positive rate of the confusion matrix that threshold would produce. Its area, from `rocAUC(actual:positiveLabel:)`, is the probability that a random positive outranks a random negative, with tied scores counted as half. Log loss from `logLoss(actual:positiveLabel:)` grades the probabilities directly, and confident mistakes cost the most.
+
+The three answer different questions. We use the confusion matrix once a threshold is fixed, the ROC curve to choose that threshold or to compare models on ranking alone, and log loss when the probabilities themselves will be shown to someone or fed into a decision. <doc:Experiment-Analysis> works through the ROC curve and log loss with examples.
+
+Wherever the threshold comes from, we choose it on validation data and report the metrics it produces on held-out test data. A threshold tuned on the test set has already seen those examples, so its precision and recall overstate how the model will do on new data. <doc:Train-Test-Split> covers making the split.
+
 ### Classification report
 
 When evaluating a model, computing each metric individually and formatting the output is repetitive. The `classificationReport(actual:)` method computes per-class precision, recall, F1, and support in one call, along with overall accuracy and macro/weighted averages:
