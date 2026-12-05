@@ -236,6 +236,8 @@ h3 { font-size: 21px; line-height: 1.25; letter-spacing: -.01em; font-weight: 60
 .family h3 code { font-size: 12px; font-weight: 500; color: var(--accent-paper); }
 .family dl { margin: 0; display: grid; gap: 14px; }
 .family dt { font: 600 14.5px var(--mono); color: var(--paper-text); }
+.family dt a { color: inherit; text-decoration: none; }
+.family dt a:hover { color: var(--accent-paper); text-decoration: underline; }
 .family dd { margin: 2px 0 0; font-size: 14.5px; color: var(--paper-muted); line-height: 1.45; }
 .protonote { margin: 28px 0 0; font-size: 15px; color: var(--paper-muted); max-width: 52em; }
 .protonote code { color: var(--paper-text); }
@@ -465,12 +467,12 @@ KNearestNeighbors.fit(...)       <span class="c">// nonthrowing, with preconditi
         <div><dt>LinearRegression</dt><dd>Ordinary least squares, with a full summary of coefficients, standard errors and confidence intervals.</dd></div>
         <div><dt>Ridge</dt><dd>Linear regression with an L2 penalty that keeps correlated features in check.</dd></div>
         <div><dt>GradientDescent</dt><dd>Fits a linear model iteratively, one step down the loss at a time.</dd></div>
-        <div><dt>KNearestNeighborsRegressor</dt><dd>Predicts a number by averaging the targets of the closest training examples, optionally weighted by distance.</dd></div>
+        <div><dt><a href="documentation/quiver/nearest-neighbors-classification#Predicting-numbers-with-the-regressor">KNearestNeighborsRegressor</a></dt><dd>Predicts a number by averaging the targets of the closest training examples, optionally weighted by distance.</dd></div>
       </dl></div>
       <div class="family"><h3>Classification <code>Classifier</code></h3><dl>
         <div><dt>LogisticRegression</dt><dd>Predicts class probabilities through the logistic function.</dd></div>
         <div><dt>GaussianNaiveBayes</dt><dd>A probabilistic classifier for continuous measurements, built on per-class means and variances.</dd></div>
-        <div><dt>BernoulliNaiveBayes</dt><dd>A probabilistic classifier for yes or no features, built on how often each one appears in each class.</dd></div>
+        <div><dt><a href="documentation/quiver/naive-bayes#Classifying-yes-or-no-features">BernoulliNaiveBayes</a></dt><dd>A probabilistic classifier for yes or no features, built on how often each one appears in each class.</dd></div>
         <div><dt>KNearestNeighbors</dt><dd>Labels a point by the vote of its closest training examples.</dd></div>
       </dl></div>
       <div class="family"><h3>Unsupervised</h3><dl>

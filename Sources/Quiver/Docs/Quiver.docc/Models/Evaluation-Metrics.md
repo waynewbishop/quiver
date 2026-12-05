@@ -88,9 +88,11 @@ The precision-recall trade-off is not fixed: we control it by moving the decisio
 
 ### Scoring before a threshold is chosen
 
-Every metric above grades one threshold. The confusion matrix counts the labels a single cutoff produced, and precision, recall, and F1 follow from those counts. Two other measures grade the scores themselves, before any cutoff is picked. The ROC curve from `rocCurve(actual:positiveLabel:)` sweeps every threshold at once, and each of its points is the true positive rate (recall) and false positive rate of the confusion matrix that threshold would produce. Its area, from `rocAUC(actual:positiveLabel:)`, is the probability that a random positive outranks a random negative. Log loss from `logLoss(actual:positiveLabel:)` grades the probabilities directly, and confident mistakes cost the most.
+Every metric above grades one threshold. The confusion matrix counts the labels a single cutoff produced, and precision, recall, and F1 follow from those counts. Two other measures grade the scores themselves, before any cutoff is picked. The ROC curve from `rocCurve(actual:positiveLabel:)` sweeps every threshold at once, and each of its points is the true positive rate (recall) and false positive rate of the confusion matrix that threshold would produce. Its area, from `rocAUC(actual:positiveLabel:)`, is the probability that a random positive outranks a random negative, with tied scores counted as half. Log loss from `logLoss(actual:positiveLabel:)` grades the probabilities directly, and confident mistakes cost the most.
 
 The three answer different questions. We use the confusion matrix once a threshold is fixed, the ROC curve to choose that threshold or to compare models on ranking alone, and log loss when the probabilities themselves will be shown to someone or fed into a decision. <doc:Experiment-Analysis> works through the ROC curve and log loss with examples.
+
+Wherever the threshold comes from, we choose it on validation data and report the metrics it produces on held-out test data. A threshold tuned on the test set has already seen those examples, so its precision and recall overstate how the model will do on new data. <doc:Train-Test-Split> covers making the split.
 
 ### Classification report
 
