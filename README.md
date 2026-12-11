@@ -83,7 +83,7 @@ let outliers = sales.outlierMask(threshold: 1.2).trueIndices
 
 ## Featured: True Effort Score
 
-**True Effort Score (TES)** is a transparent training-load model for Apple Watch, built entirely with Quiver. Traditional scores reduce a run to one signal — heart rate or estimated power. TES reads six signals per moment (heart rate, pace, cadence, grade, vertical oscillation, altitude), classifies each moment from **Recovery** to **Hard**, and prices the efforts single-signal systems miss: steep descents, intervals, technical terrain, power-hikes. A personal baseline learns the heart rate your workload should produce, so heat and cardiac drift surface as a residual instead of inflating your score.
+**True Effort Score (TES)** is a transparent mechanical-load model for Apple Watch, built entirely with Quiver. Traditional scores reduce a run to one signal — heart rate or estimated power. TES reads six signals per moment (heart rate, pace, cadence, grade, vertical oscillation, altitude), classifies each moment from **Recovery** to **Hard**, and prices the efforts single-signal systems miss: steep descents, intervals and power-hikes. A personal baseline learns the heart rate your workload should produce, so heat and cardiac drift surface as a residual instead of inflating your score.
 
 ```swift
 import Foundation

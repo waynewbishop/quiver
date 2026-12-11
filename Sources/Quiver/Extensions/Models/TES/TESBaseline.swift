@@ -38,6 +38,18 @@ public struct TESBaseline: Codable, Equatable, CustomStringConvertible, Sendable
     /// the diagnostic survives a Codable round-trip without re-deriving it.
     let conditionNumberValue: Double?
 
+    /// The centimeters added to each vertical-oscillation reading before the classifier reads it:
+    /// the anchors' median minus the runner's own median over running moments in history. Pods
+    /// and watches disagree on vertical oscillation by a centimeter or more, so the classifier
+    /// compares a reading with the runner's typical value rather than with an absolute one. nil
+    /// when history holds no running moment with a reading, and in a model saved before 1.9.0.
+    public let verticalOscillationShift: Double?
+
+    /// The lowest and highest heart rate the baseline was trained on. An expectation outside this
+    /// range is an extrapolation, so the classifier does not treat a reading far below it as a
+    /// sensor artefact. nil in a model saved before 1.9.0.
+    let trainedHeartRateRange: ClosedRange<Double>?
+
     /// The regression feature names, in coefficient order after the intercept.
     public static let featureNames = ["pace", "cadence", "grade", "verticalOscillation", "altitude"]
 

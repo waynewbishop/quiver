@@ -21,8 +21,10 @@ import Foundation
 /// The design classifies every misleading effect by which signal lies and in which direction:
 /// inflating effects (heat, drift, altitude) push heart rate up and surface as the baseline
 /// residual, and once a baseline exists they are kept out of the effort band; masking effects
-/// (downhill, power hiking) fool heart rate and are caught by the classifier; session-level
-/// effects (intervals, duration) are applied at `finalize()`.
+/// fool heart rate and are caught from movement: a fast descent by the classifier, a slow, steep
+/// descent by the running-descent floor, and a power-hike by the walking gate; session-level
+/// effects (intervals, duration) are applied at `finalize()`. Heart rate can lower a moment's
+/// band but never raise it, so the score measures mechanical load.
 ///
 /// Construct empty for a cold start or decode a saved model to resume. Persistence is synthesized
 /// `Codable`, so a caller uses `JSONEncoder` and `JSONDecoder` as with any Quiver model. Heart
@@ -63,6 +65,17 @@ public struct TrueEffortScore: Codable, Equatable, CustomStringConvertible, Send
     /// Sessions logged — the cold-start to established axis. The caller decides what "established"
     /// means; the model only reports the count.
     public var sessionCount: Int { history.count }
+
+    // MARK: Runner threshold
+
+    /// The runner's critical speed in metres per second, their own threshold, or nil to read pace
+    /// against the absolute anchors as 1.8 did. Seed it with `setCriticalSpeed(_:asOf:)`, from
+    /// `criticalSpeed(fiveKSeconds:)` or `estimateCriticalSpeed(from:)`; once set, `finalize()`
+    /// refines it from the runner's best efforts. A model saved before 1.9.0 decodes as nil.
+    public internal(set) var criticalSpeed: Double?
+
+    /// The date of the last effort that supported `criticalSpeed`, which starts its hold.
+    public internal(set) var criticalSpeedDate: Date?
 
     // MARK: Configuration
 
@@ -105,6 +118,7 @@ public struct TrueEffortScore: Codable, Equatable, CustomStringConvertible, Send
     private enum CodingKeys: String, CodingKey {
         case classifier, baseline, history, historyWindow, minimumHistoryRuns, historyLimit
         case lambda, k
+        case criticalSpeed, criticalSpeedDate
     }
 
     public static func == (lhs: TrueEffortScore, rhs: TrueEffortScore) -> Bool {
@@ -113,6 +127,8 @@ public struct TrueEffortScore: Codable, Equatable, CustomStringConvertible, Send
             && lhs.minimumHistoryRuns == rhs.minimumHistoryRuns
             && lhs.historyLimit == rhs.historyLimit
             && lhs.lambda == rhs.lambda && lhs.k == rhs.k
+            && lhs.criticalSpeed == rhs.criticalSpeed
+            && lhs.criticalSpeedDate == rhs.criticalSpeedDate
     }
 
     // MARK: Construction
@@ -190,8 +206,10 @@ public struct TrueEffortScore: Codable, Equatable, CustomStringConvertible, Send
     /// discards a duplicate or out-of-order callback. The first sample of a run carries zero load
     /// but stamps the start; a post-resume gap advances wall clock only, never timer time or the
     /// run's start. `hrTrust` is the optical-sensor reliability, clamped to `0...1`; a fully
-    /// doubted reading classifies on the kinematic signals alone. Grade is signed, negative for
-    /// downhill; on an indoor run it is recorded as `indoorGrade` whatever the caller supplies.
+    /// doubted reading classifies on the kinematic signals alone. A sample with no heart rate at
+    /// all is recorded with any `heartRate` and an `hrTrust` of 0: it is scored on movement and
+    /// kept out of the baseline fit. Grade is signed, negative for downhill; on an indoor run it
+    /// is recorded as `indoorGrade` whatever the caller supplies.
     public mutating func record(
         heartRate: Double,
         pace: Double,
@@ -265,10 +283,12 @@ public struct TrueEffortScore: Codable, Equatable, CustomStringConvertible, Send
 
     /// The latest sample's signals as z-scores against the classifier's training distribution, so
     /// a UI can spot which signal is an outlier — a large negative `grade` with a near-zero
-    /// `heartRate` is the downhill signature. nil before the first sample.
+    /// `heartRate` is the downhill signature. Vertical oscillation is read relative to the
+    /// runner's typical value once a baseline exists, as the classifier reads it. nil before the
+    /// first sample.
     public var currentSignals: EffortSignals? {
         guard let moment = liveMoments.last else { return nil }
-        let z = classifier.scaler.transform([moment.classifierFeatures])[0]
+        let z = classifier.scaler.transform([classifierRow(for: moment)])[0]
         return EffortSignals(
             heartRate: z[0], pace: z[1], cadence: z[2], grade: z[3], verticalOscillation: z[4])
     }
@@ -281,7 +301,8 @@ public struct TrueEffortScore: Codable, Equatable, CustomStringConvertible, Send
     // MARK: Finalization
 
     /// Closes the run: returns the breakdown, folds the run into history, and re-fits the baseline
-    /// from the accumulated history (the classifier stays frozen). An indoor run returns its
+    /// from the accumulated history (the classifier stays frozen). A set `criticalSpeed` is then
+    /// refined from the history; the run itself is scored against the value it started with. An indoor run returns its
     /// breakdown but leaves history and the baseline untouched. Returns nil when active
     /// `timerTime` is under 60 seconds, in which case the run is cleared and not kept. The first
     /// sample of a run only marks its start, so a scorable run needs samples spanning at least
@@ -303,6 +324,7 @@ public struct TrueEffortScore: Codable, Equatable, CustomStringConvertible, Send
             if let refit = try? Self.fitBaseline(history: history, lambda: lambda) {
                 baseline = refit
             }
+            refineCriticalSpeed(asOf: start)
         }
 
         clearLiveRun()
@@ -334,12 +356,63 @@ extension TrueEffortScore {
             k: k)
     }
 
-    /// Fits the personal baseline over a history, standardizing then fitting atomically. Returns
-    /// nil for empty history. Throws `TESError.baselineDiverged` if the descent diverges.
-    static func fitBaseline(history: [Workout], lambda: Double) throws -> TESBaseline? {
-        let moments = history.flatMap(\.moments)
-        guard !moments.isEmpty else { return nil }
+    /// The fewest heart-rate trust a moment needs to train the baseline. A doubted or missing
+    /// reading would teach the baseline a heart rate the sensor never measured.
+    static let baselineMinimumTrust = 0.5
 
+    /// How far, in beats per minute, a reading can sit from the baseline's expectation before it
+    /// is treated as a sensor artefact. Fitness changes within the history window move heart rate
+    /// a few beats; a wrist sensor reading low, or locked onto cadence, misses by 20 or more.
+    static let heartRateArtifactGap = 20.0
+
+    /// The anchors' median vertical oscillation, in centimeters, the value a runner's own typical
+    /// reading is mapped to.
+    static let anchorVerticalOscillation = anchorSamples.map { $0[4] }.median() ?? 0
+
+    /// Fits the personal baseline over a history, standardizing then fitting atomically. Moments
+    /// with heart-rate trust under `baselineMinimumTrust` are left out. A second pass refits
+    /// without the moments that sit more than `heartRateArtifactGap` from the first fit, provided
+    /// at least half remain, so a run of artefacts cannot pull the expectation toward itself.
+    /// Returns nil when no moment qualifies. Throws `TESError.baselineDiverged` if the descent
+    /// diverges.
+    static func fitBaseline(history: [Workout], lambda: Double) throws -> TESBaseline? {
+        let trusted = history.flatMap(\.moments).filter { $0.hrTrust >= baselineMinimumTrust }
+        guard !trusted.isEmpty else { return nil }
+
+        var fit = try fitHeartRate(moments: trusted, lambda: lambda)
+        let kept = trusted.filter { moment in
+            let scaled = fit.scaler.transform([moment.regressionFeatures])[0]
+            let expected = fit.ridge.predict([scaled])[0]
+            return abs(moment.heartRate - expected) <= heartRateArtifactGap
+        }
+        var trained = trusted
+        if kept.count < trusted.count, kept.count * 2 >= trusted.count {
+            fit = try fitHeartRate(moments: kept, lambda: lambda)
+            trained = kept
+        }
+        let heartRates = trained.map(\.heartRate)
+        let heartRateRange = heartRates.min().flatMap { low in heartRates.max().map { low...$0 } }
+
+        let runningOscillation = history.flatMap(\.moments)
+            .filter { walkingEffort(for: $0) == nil && $0.verticalOscillation > 0 }
+            .map(\.verticalOscillation)
+        let shift = runningOscillation.median().map { anchorVerticalOscillation - $0 }
+
+        let condition = fit.scaled.transposed().multiplyMatrix(fit.scaled).conditionNumber
+        return TESBaseline(
+            lambda: lambda,
+            scaler: fit.scaler,
+            heartRateModel: fit.ridge,
+            residualModel: ResidualModel(model: fit.ridge),
+            conditionNumberValue: condition.isFinite ? condition : nil,
+            verticalOscillationShift: shift,
+            trainedHeartRateRange: heartRateRange)
+    }
+
+    /// Standardizes the moments' workload features and fits the Ridge from workload to heart rate.
+    private static func fitHeartRate(moments: [Workout.Moment], lambda: Double) throws -> (
+        scaler: StandardScaler, scaled: [[Double]], ridge: Ridge
+    ) {
         let features = moments.map(\.regressionFeatures)
         let heartRates = moments.map(\.heartRate)
         let scaler = StandardScaler.fit(features: features)
@@ -358,14 +431,7 @@ extension TrueEffortScore {
         } catch let error as GradientDescentError {
             throw TESError.baselineDiverged(error)
         }
-
-        let condition = scaled.transposed().multiplyMatrix(scaled).conditionNumber
-        return TESBaseline(
-            lambda: lambda,
-            scaler: scaler,
-            heartRateModel: ridge,
-            residualModel: ResidualModel(model: ridge),
-            conditionNumberValue: condition.isFinite ? condition : nil)
+        return (scaler, scaled, ridge)
     }
 
     /// Keeps the workouts the baseline learns from. History is in run order. Runs that start within
@@ -393,18 +459,43 @@ extension TrueEffortScore {
     /// higher than the baseline expects for the work, so heat or drift cannot lift the band; that
     /// excess stays visible in the residual instead. Altitude is a baseline feature, so altitude
     /// the runner's history covers is already in the expectation. A reading below expected passes
-    /// through, and a doubted reading moves toward the runner's own expected heart rate. Before a
-    /// baseline exists, a doubted reading moves toward the anchor mean. Walking moments are
-    /// labeled by the walking gate first and never reach the classifier.
+    /// through, unless it sits more than `heartRateArtifactGap` below, where a wrist sensor reading
+    /// low is likelier than a body working that much more easily; that reading is treated as
+    /// fully doubted. The rule holds only while the expectation lies within the heart rates the
+    /// baseline was trained on, since an extrapolated expectation is no evidence of a bad
+    /// sensor. A doubted reading moves toward the runner's own expected heart rate. Before
+    /// a baseline exists, a doubted reading moves toward the anchor mean. Walking moments are
+    /// labeled by the walking gate first and never reach the classifier. A running descent reads
+    /// no lower than its vertical speed sets, through `runningDescentFloor(for:)`.
     func effortClass(for moment: Workout.Moment) -> EffortClass {
         if let walking = Self.walkingEffort(for: moment) { return walking }
-        var row = moment.classifierFeatures
+        var row = classifierRow(for: moment)
         if let expected = expectedHeartRate(for: moment) {
-            row[0] = expected + moment.hrTrust * Swift.min(0, row[0] - expected)
+            let gap = row[0] - expected
+            let believable = baseline?.trainedHeartRateRange?.contains(expected) ?? false
+            let trust = believable && gap < -Self.heartRateArtifactGap ? 0 : moment.hrTrust
+            row[0] = expected + trust * Swift.min(0, gap)
         } else {
             row[0] = moment.hrTrust * row[0] + (1 - moment.hrTrust) * trainingHeartRateMean
         }
-        return EffortClass(clampingOrdinal: classifier.predict([row])[0])
+        let band = EffortClass(clampingOrdinal: classifier.predict([row])[0])
+        guard let floor = Self.runningDescentFloor(for: moment), floor.ordinal > band.ordinal else {
+            return band
+        }
+        return floor
+    }
+
+    /// The classifier features for one moment, with vertical oscillation moved by the baseline's
+    /// `verticalOscillationShift` so the runner's typical reading lands on the anchors' typical one,
+    /// and pace scaled by `paceScale` so the runner's critical speed lands on the anchors'. The
+    /// walking gate and the descent floor read the raw moment, since walking and eccentric load are
+    /// about how the body moves, not fitness. Personal labeled samples are taken as recorded, so
+    /// label them in the anchors' frame when a critical speed is set.
+    private func classifierRow(for moment: Workout.Moment) -> [Double] {
+        var row = moment.classifierFeatures
+        if let shift = baseline?.verticalOscillationShift { row[4] += shift }
+        row[1] *= paceScale
+        return row
     }
 
     /// The baseline's expected heart rate for one moment's workload, nil at cold start.

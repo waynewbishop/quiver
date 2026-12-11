@@ -21,6 +21,9 @@ import Foundation
 // runner's recordings. Heart-rate bands are absolute beats per minute, the same scale the anchor
 // rows use, so they share the anchors' one-runner-profile limit. Vertical oscillation is not
 // read, because watches do not report it while walking.
+//
+// The running-descent floor below sits here too: like the gate, it reads a descent by vertical
+// speed rather than by its nearest anchors.
 
 extension TrueEffortScore {
 
@@ -83,5 +86,24 @@ extension TrueEffortScore {
         }
 
         return .recovery
+    }
+
+    /// Vertical speed, in meters per hour, at which a running descent reaches Tempo and Hard.
+    /// Provisional, set on 2026-12-05 and not yet signed off by the exercise-science review: the
+    /// anchor set holds only fast descents, so a steep descent at 7:00/km or slower read Easy.
+    static let runningDescentVerticalSpeedBands = (tempo: 500.0, hard: 700.0)
+
+    /// The lowest band a running descent can read, or nil when the moment is not descending fast
+    /// enough to set one. Braking work grows with the height lost per hour, so a slow, steep
+    /// descent loads the legs like a fast, gentle one even though both look calm to heart rate.
+    /// The floor only raises a band; the classifier still reads a fast descent Hard on its own.
+    static func runningDescentFloor(for moment: Workout.Moment) -> EffortClass? {
+        guard moment.grade < 0, moment.pace > 0 else { return nil }
+        // |grade| / 100 × (1000 / (60 × pace)) m/s × 3600 s/h
+        let verticalSpeed = abs(moment.grade) * 600 / moment.pace
+        let bands = runningDescentVerticalSpeedBands
+        return verticalSpeed >= bands.hard ? .hard
+            : verticalSpeed >= bands.tempo ? .tempo
+            : nil
     }
 }

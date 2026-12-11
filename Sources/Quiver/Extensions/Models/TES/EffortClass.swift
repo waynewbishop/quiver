@@ -50,11 +50,13 @@ public enum EffortClass: String, Codable, Equatable, Hashable, CaseIterable, Sen
     }
 
     /// The category's load weight. Public because the weights are published math — the raw score is
-    /// `100 × Σ(weight·Δt) / 2700` — and a reader has to be able to reach them. Recovery is 0.1
-    /// because level walking costs roughly a third to a half of easy running per minute.
+    /// `100 × Σ(weight·Δt) / 2700` — and a reader has to be able to reach them. Recovery is 0.025,
+    /// a tenth of Easy: a walking step lands at about half the force of a running step, and leg
+    /// tissue tires far faster than force rises, so a minute of level walking loads the legs a
+    /// small fraction of a minute of easy running.
     public var weight: Double {
         switch self {
-        case .recovery:  return 0.10
+        case .recovery:  return 0.025
         case .easy:      return 0.25
         case .tempo:     return 0.50
         case .threshold: return 0.75

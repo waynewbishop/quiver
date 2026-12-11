@@ -4,7 +4,7 @@ A transparent, multi-signal model of running load on Apple Watch.
 
 ## Overview
 
-`TrueEffortScore` (TES) measures athletic effort from six signals from Apple Watch. These include heart rate, pace, cadence, grade, vertical oscillation and altitude. A **baseline** model learns the heart rate expected for a runner's workload and reports the gap. A **classifier** model also labels each moment based on how the runner is moving. As a result, efforts that require significant biomechanical effort, such as running downhill, also count as hard work.
+`TrueEffortScore` (TES) measures the mechanical load of a run from six signals from Apple Watch. These include heart rate, pace, cadence, grade, vertical oscillation and altitude. A **classifier** model labels each moment based on how the runner is moving, and those labels add up to the score. As a result, efforts that require significant biomechanical effort, such as running downhill, count as hard work even when heart rate stays calm. A **baseline** model works beside the score: it learns the heart rate expected for a runner's workload, keeps heat and drift out of the labels, and reports the gap.
 
 The whole lifecycle is three calls:
 
@@ -41,7 +41,7 @@ Successful training requires balancing effort and recovery, and today's runners 
 - **Environmental factors.** In heat or late in a long run, heart rate climbs while the external workload holds steady. This is cardiac drift. At altitude, heart rate sits higher from the first step for the same work.
 - **Returning from injury.** Measuring progress isn't about increasing cardiovascular effort but about carefully measuring biomechanical load, usually through a walk-run program.
 
-Running power, the other established approach, reduces a run's biomechanics to watts. On a steep descent estimated power drops even as the quadriceps absorb heavy eccentric load, and on a hot day power never sees the heart. The comparison cuts both ways: a foot pod records better raw biomechanics than any wrist sensor, and for steady-state running a power-based load has years of field use behind it. On a descent, though, a heart-rate trace misses the same load that power does:
+Running power, the other established approach, reduces a run's biomechanics to watts. On a steep descent estimated power drops even as the quadriceps absorb heavy eccentric load. The comparison cuts both ways: a foot pod records better raw biomechanics than any wrist sensor, and for steady-state running a power-based load has years of field use behind it. On a descent, though, a heart-rate trace misses the same load that power does:
 
 ![One instant on a steep descent shown as two bars, cardiovascular cost from heart rate reading low while muscular load from eccentric quad braking reads high](diagram-load-cost)
 
@@ -57,7 +57,7 @@ A strong effort on flat ground and a rapid descent can share nearly the same pac
 
 ## How the model is built
 
-TES asks two questions at each moment. First, what should the heart be doing for this workload? A personal baseline, learned from the runner's own history, predicts the heart rate the workload should produce. Second, what kind of effort does this moment look like? A classifier compares the movement pattern against known efforts and labels it. The score adds up these labeled moments, weighted by intensity and duration, plus a few costs that only exist across a whole run:
+TES asks two questions at each moment. First, what should the heart be doing for this workload? A personal baseline, learned from the runner's own history, predicts the heart rate the workload should produce. Second, what kind of effort does this moment look like? A classifier compares the movement pattern against known efforts and labels it. The second question sets the score; the first explains the heart rate reported beside it. The score adds up the labeled moments, weighted by intensity and duration, plus a few costs that only exist across a whole run:
 
 ![The two branches of TES: the baseline predicts expected heart rate and reports the residual, while the classifier labels each moment and feeds the score](diagram-tes-architecture)
 
@@ -108,7 +108,7 @@ let measured = result.averageHeartRate   // mean recorded bpm over active time, 
 
 The residual is reported beside the score rather than added to it, because the model cannot tell heat from caffeine or fatigue. A high score driven by real work and a high score driven by heat must remain distinguishable. Both `meanResidual` and `expectedHeartRate` are `nil` on a first run, when no baseline exists to compare against, while `averageHeartRate` is reported on every run. On an established run the mean residual can sit near 0 when gaps above and below prediction cancel, such as a hot climb followed by a shaded descent, so a near-zero mean does not by itself show that the heart tracked the workload all run. A positive session residual means the heart ran above prediction, the signature of heat or drift; a negative one means it ran cooler, as on a fast descent. Interpreting the cause is the app's job.
 
-Heart rate never enters the score directly; it only helps decide which category a moment belongs to. Once a baseline exists, the residual also protects the effort label through a heart-rate cap. The classifier reads heart rate no higher than the baseline expects for the moment's workload, so heat and drift cannot lift a moment into a harder category; the excess stays visible in the residual instead. The cap is one-sided by design: a reading below expected passes through unchanged, so heart rate suppressed by cold or fatigue can still lower a label. A steady Tempo workload (5.6 min/km, 171 steps per minute, +0.5% grade, 8 cm of vertical oscillation) that reads Threshold at 162 bpm on a first run stays Tempo at 166 and even 180 bpm once a baseline exists.
+Heart rate never enters the score directly. On a first run it is one of the classifier's signals; once a baseline exists, it can lower a moment's category but never raise it. The residual protects the effort label through a heart-rate cap. The classifier reads heart rate no higher than the baseline expects for the moment's workload, so heat and drift cannot lift a moment into a harder category; the excess stays visible in the residual instead. The cap is one-sided by design: a reading below expected passes through unchanged, so heart rate suppressed by cold or fatigue can still lower a label. A reading more than 20 bpm below expected is more likely a wrist sensor reading low, so the classifier doubts it and reads the expectation instead. A steady Tempo workload (5.6 min/km, 171 steps per minute, +0.5% grade, 8 cm of vertical oscillation) that reads Threshold at 162 bpm on a first run stays Tempo at 166 and even 180 bpm once a baseline exists.
 
 ## Effort categories
 
@@ -116,13 +116,17 @@ The classifier is a nearest-neighbor model that compares each moment with a set 
 
 | Category | Meaning | Weight |
 |---|---|---|
-| Recovery | Walking, assigned only by the walking gate | 0.10 |
+| Recovery | Walking, assigned only by the walking gate | 0.025 |
 | Easy | Aerobic base | 0.25 |
 | Tempo | Sustained sub-threshold, roughly marathon to half-marathon pace | 0.50 |
 | Threshold | At lactate threshold | 0.75 |
 | Hard | Above threshold, or a heavy biomechanical load heart rate doesn't show | 1.00 |
 
+Walking counts a tenth as much as easy running. Each walking step lands with about half the force of a running step, and leg tissue tires far faster than force rises, so the load of a walk-run session comes almost entirely from its running.
+
 A steep-descent moment, with heart rate at 131 bpm, pace at 5.1 min/km and grade at −5.8%, reads Easy by heart rate alone. Its grade and vertical oscillation match the descent efforts among the known efforts, so TES labels it Hard. The top category is intentionally called Hard rather than a cardiovascular name such as VO₂ max. A steep eccentric descent belongs there because the legs are working at the top of their range while the heart is not.
+
+A slower descent still counts. Braking work grows with the height lost each hour, so a running moment that descends 500 meters per hour or faster reads at least Tempo, and 700 meters per hour or faster reads Hard, even when its pace and stride look like easy running. A −10% grade at 7:30 per kilometer descends 800 meters per hour and reads Hard; the same pace on flat ground reads Easy.
 
 The known efforts are all running, so walking never reaches the classifier. A walking gate labels it first. A moment with cadence under 130 steps per minute and pace slower than 8 min/km is walking, and its label depends on the terrain:
 
@@ -142,6 +146,8 @@ let signals = tes.currentSignals   // five z-scores against the known efforts, n
 ```
 
 ``EffortSignals`` reports the latest moment as `heartRate`, `pace`, `cadence`, `grade` and `verticalOscillation` z-scores. A large negative `grade` paired with a near-zero `heartRate` is the downhill signature: the legs working while the heart stays calm.
+
+Watches and foot pods can disagree on vertical oscillation by a centimeter or more. Once a baseline exists, the classifier shifts each reading by the gap between the runner's own typical vertical oscillation and that of the known efforts, so the same stride reads the same category on any device.
 
 ## From moments to a score
 
@@ -214,7 +220,7 @@ The surges reach the variance maximum of 1.35, and 16 jumps between Easy and Har
 
 **A hot day against a cool day (established runner): 62.4 against 62.3.** Both 60-minute runs hold 45 minutes at the same steady pace between a 10-minute warm-up and a 5-minute cool-down, both easy at 131 bpm. Cardiac drift on the hot day takes heart rate from 150 to 166 bpm across those 45 minutes. Because the work is the same, the extra heart rate can't raise the category, and the score barely changes. The extra beats appear in the residual instead: +3.1 bpm on the hot day against −2.8 bpm on the cool day. Both runs carry the same expected heart rate, 148.0 bpm, so together the two residuals account for the whole 6 bpm gap in average heart rate, 151.1 against 145.1.
 
-**Returning from injury (established runner): 10.9 to 15.6, Light.** A runner recovering from a knee sprain follows a walk-run program. As running time grows from 5 to 28 minutes over six weeks, the score rises gradually from 10.9 to 15.6, with the walking read as Recovery. Adding an 8-minute descent to the same 28-minute run lifts the score to 39.6, Moderate, because grade and vertical oscillation label the downhill Hard while heart rate stays calm. Here TES shows how load builds: steady scores show a gradual progression, and the spike highlights biomechanical load that heart rate alone would miss.
+**Returning from injury (established runner): 4.9 to 15.6, Light.** A runner recovering from a knee sprain follows a walk-run program. As running time grows from 5 to 28 minutes over six weeks, the score rises gradually from 4.9 to 15.6, with the walking read as Recovery. Adding an 8-minute descent to the same 28-minute run lifts the score to 39.6, Moderate, because grade and vertical oscillation label the downhill Hard while heart rate stays calm. Here TES shows how load builds: steady scores show a gradual progression, and the spike highlights biomechanical load that heart rate alone would miss.
 
 ## Starting a run
 
@@ -262,7 +268,7 @@ tes.record(
 // bpm, min/km, steps/min, percent (negative is downhill), cm, meters
 ```
 
-Each call takes the raw signals and an absolute `Date`, and the model works out the time between samples itself. All six signals are required on every call; there is no missing-value handling, so when a sensor drops a reading, the app carries the last value forward. Two rules protect the stream from noisy hardware. A sample whose time isn't later than the previous one is dropped, so a duplicate or out-of-order callback discards itself. The first sample of a run carries no load but stamps the run's start.
+Each call takes the raw signals and an absolute `Date`, and the model works out the time between samples itself. All six signals are required on every call; there is no missing-value handling, so when a sensor drops a reading, the app carries the last value forward. A dropped heart rate is the exception, described in *Trusting the heart-rate reading*. Two rules protect the stream from noisy hardware. A sample whose time isn't later than the previous one is dropped, so a duplicate or out-of-order callback discards itself. The first sample of a run carries no load but stamps the run's start.
 
 Grade is a signed percentage, rise over run, negative downhill. No watch sensor reports it directly, so the app supplies it. It is one of the baseline's strongest signals and the basis for recognizing descents, so any smoothing applied before the value reaches `record` changes the scores TES produces.
 
@@ -308,6 +314,8 @@ tes.record(
 ```
 
 The 5 bpm and 0.2 values are illustrative. At hard efforts, heart rate and cadence can legitimately cross for a moment, so a production rule should require the match to persist, for about ten seconds, before lowering trust. The app computes trust; the model only applies it.
+
+When the sensor drops heart rate entirely, the app records any value with `hrTrust` 0. The movement signals label the moment, and the baseline leaves it out when it refits. The baseline also leaves out stretches that sit more than 20 bpm from its first fit, such as a run locked onto cadence, so one bad recording can't shift the runner's expectations.
 
 ## Running indoors
 
@@ -377,6 +385,28 @@ for category in EffortClass.allCases {
     print(category.label, minutes)
 }
 ```
+
+## A runner's own threshold
+
+The anchors describe one runner profile in absolute pace, so a much faster runner's easy running sits on their threshold rows. A runner's critical speed, the running counterpart of critical power, fixes that: once set, the classifier reads pace relative to it, so the runner's threshold lands on the anchors' threshold. The score itself is unchanged; an hour at threshold still scores 100 for every runner.
+
+Seed it from a race, or from imported runs, then let `finalize()` keep it current:
+
+```swift
+var tes = TrueEffortScore()
+
+// From a 17:00 5K
+tes.setCriticalSpeed(TrueEffortScore.criticalSpeed(fiveKSeconds: 17 * 60))
+
+// Or from the runner's best 3- and 12-minute efforts
+if let estimate = TrueEffortScore.estimateCriticalSpeed(from: tes.history) {
+    tes.setCriticalSpeed(estimate)
+}
+
+print(tes.thresholdPace ?? 0)   // minutes per kilometre
+```
+
+The estimate uses only unbroken running: a walk ends the window, so a run-walk session counts only through a running block of 12 minutes or more, and otherwise leaves the value where it is. After each outdoor run, a harder estimate raises the value (by at most 5% per run) and restarts a 90-day hold; without a supporting effort for 90 days it falls by at most 2% per run. An unset value stays unset, so a model without one scores exactly as before, and a model saved before 1.9.0 decodes with none.
 
 ## How the model learns a runner
 

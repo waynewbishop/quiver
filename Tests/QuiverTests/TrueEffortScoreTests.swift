@@ -41,7 +41,7 @@ final class TrueEffortScoreTests: XCTestCase {
     }
 
     func testEffortClassWeightsAndOrdinals() {
-        XCTAssertEqual(EffortClass.recovery.weight, 0.10)
+        XCTAssertEqual(EffortClass.recovery.weight, 0.025)
         XCTAssertEqual(EffortClass.easy.weight, 0.25)
         XCTAssertEqual(EffortClass.tempo.weight, 0.50)
         XCTAssertEqual(EffortClass.threshold.weight, 0.75)
@@ -373,11 +373,149 @@ final class TrueEffortScoreTests: XCTestCase {
         XCTAssertGreaterThan(tes.currentResidual ?? 0, 20)
     }
 
-    // A reading below expected passes through unchanged, so a genuinely easier moment
+    // A reading a little below expected passes through unchanged, so a genuinely easier moment
     // still reads easier
     func testBaselineLetsALowerReadingThrough() {
         var tes = establishedModel()
-        XCTAssertEqual(tempoEffort(&tes, heartRate: 126), .easy)
+        XCTAssertEqual(tempoEffort(&tes, heartRate: 131), .easy)
+        XCTAssertLessThan(tes.currentResidual ?? -99, 0)
+        XCTAssertGreaterThan(tes.currentResidual ?? -99, -TrueEffortScore.heartRateArtifactGap)
+    }
+
+    // A reading far below expected is a wrist sensor reading low, so it reads as the expectation
+    func testBaselineTreatsAFarLowerReadingAsDoubted() {
+        var tes = establishedModel()
+        XCTAssertEqual(tempoEffort(&tes, heartRate: 126), .tempo)
+        XCTAssertEqual(tempoEffort(&tes, heartRate: 0), .tempo)
+        XCTAssertEqual(tempoEffort(&tes, heartRate: 126),
+                       tempoEffort(&tes, heartRate: 126, hrTrust: 0))
+    }
+
+    // An expectation extrapolated past every heart rate in history is no evidence of a bad
+    // sensor: a run at a new altitude after one run of history keeps its own reading
+    func testExtrapolatedExpectationDoesNotDoubtTheReading() throws {
+        // One run where altitude rose a few meters with each harder stretch
+        let moments = stretchWorkout().enumerated().map { index, m in
+            Workout.Moment(heartRate: m.heartRate, pace: m.pace, cadence: m.cadence, grade: m.grade,
+                           verticalOscillation: m.verticalOscillation,
+                           altitude: 10 + Double(index / 120) * 2, hrTrust: 1, deltaTime: 1)
+        }
+        let tes = try TrueEffortScore(
+            history: [Workout(moments: moments, startDate: Date(timeIntervalSince1970: 0))])
+        let baseline = try XCTUnwrap(tes.baseline)
+        let range = try XCTUnwrap(baseline.trainedHeartRateRange)
+
+        // The next run starts 110 meters higher, at an easy jog
+        let moment = Workout.Moment(heartRate: 131, pace: 6.6, cadence: 164, grade: 0,
+                                    verticalOscillation: 8.7, altitude: 120, hrTrust: 1,
+                                    deltaTime: 1)
+        let scaled = baseline.scaler.transform([moment.regressionFeatures])[0]
+        let expected = baseline.heartRateModel.predict([scaled])[0]
+        XCTAssertGreaterThan(expected, range.upperBound + TrueEffortScore.heartRateArtifactGap)
+        XCTAssertEqual(tes.effortClass(for: moment), .easy)
+    }
+
+    // MARK: - Baseline fit and device calibration
+
+    /// One established-model run as a workout, every vertical oscillation moved by `voOffset`.
+    private func stretchWorkout(voOffset: Double = 0, heartRate: ((Double) -> Double)? = nil,
+                                hrTrust: Double = 1.0) -> [Workout.Moment] {
+        let stretches: [(hr: Double, pace: Double, cadence: Double, grade: Double, vo: Double)] = [
+            (131, 6.6, 164, 0.0, 8.7), (150, 5.6, 171, 0.5, 8.0), (170, 4.8, 180, 0.0, 7.0),
+        ]
+        var moments: [Workout.Moment] = []
+        for stretch in stretches {
+            for i in 0..<120 {
+                moments.append(Workout.Moment(
+                    heartRate: heartRate?(stretch.hr) ?? stretch.hr, pace: stretch.pace,
+                    cadence: stretch.cadence, grade: stretch.grade,
+                    verticalOscillation: stretch.vo + voOffset, altitude: 100 + Double(i % 3),
+                    hrTrust: hrTrust, deltaTime: 1))
+            }
+        }
+        return moments
+    }
+
+    /// The baseline's expected heart rate at the Tempo workload.
+    private func expectedAtTempo(_ baseline: TESBaseline) -> Double {
+        let features = [tempoKinematics.pace, tempoKinematics.cadence, tempoKinematics.grade,
+                        tempoKinematics.verticalOscillation, 101]
+        let scaled = baseline.scaler.transform([features])[0]
+        return baseline.heartRateModel.predict([scaled])[0]
+    }
+
+    // Moments without a trusted reading never train the baseline, so a run recorded with no
+    // heart rate leaves the expectation where the trusted runs put it
+    func testBaselineFitSkipsUntrustedMoments() throws {
+        let start = Date(timeIntervalSince1970: 0)
+        let clean = try XCTUnwrap(TrueEffortScore.fitBaseline(
+            history: [Workout(moments: stretchWorkout(), startDate: start)], lambda: 0.01))
+        let missing = Workout(moments: stretchWorkout(heartRate: { _ in 0 }, hrTrust: 0),
+                              startDate: start.addingTimeInterval(86_400))
+        let mixed = try XCTUnwrap(TrueEffortScore.fitBaseline(
+            history: [Workout(moments: stretchWorkout(), startDate: start), missing], lambda: 0.01))
+        XCTAssertEqual(expectedAtTempo(mixed), expectedAtTempo(clean), accuracy: 1e-9)
+        XCTAssertNil(try TrueEffortScore.fitBaseline(history: [missing], lambda: 0.01))
+    }
+
+    // A run locked onto cadence reads 30 to 40 beats high; the second pass drops it from the fit
+    func testBaselineFitDropsHeartRateArtefacts() throws {
+        let start = Date(timeIntervalSince1970: 0)
+        let clean = try XCTUnwrap(TrueEffortScore.fitBaseline(
+            history: [Workout(moments: stretchWorkout(), startDate: start)], lambda: 0.01))
+        let locked = Workout(moments: stretchWorkout(heartRate: { $0 + 40 }),
+                             startDate: start.addingTimeInterval(86_400))
+        let history = (0..<3).map {
+            Workout(moments: stretchWorkout(), startDate: start.addingTimeInterval(Double($0) * 3600))
+        } + [locked]
+        let robust = try XCTUnwrap(TrueEffortScore.fitBaseline(history: history, lambda: 0.01))
+        XCTAssertEqual(expectedAtTempo(robust), expectedAtTempo(clean), accuracy: 0.5)
+    }
+
+    // A pod that reads 2 cm low is mapped back onto the anchors, so the same running reads the
+    // same band on either device
+    func testVerticalOscillationIsReadAgainstTheRunnersOwnMedian() throws {
+        let start = Date(timeIntervalSince1970: 0)
+        let typical = try TrueEffortScore(
+            history: [Workout(moments: stretchWorkout(), startDate: start)])
+        let lowPod = try TrueEffortScore(
+            history: [Workout(moments: stretchWorkout(voOffset: -2), startDate: start)])
+        XCTAssertEqual(try XCTUnwrap(typical.baseline?.verticalOscillationShift), 0, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(lowPod.baseline?.verticalOscillationShift), 2, accuracy: 1e-9)
+
+        for (hr, pace, cadence, vo) in [(131.0, 6.6, 164.0, 8.7), (150, 5.6, 171, 8.0),
+                                        (170, 4.8, 180, 7.0)] {
+            let onTypical = Workout.Moment(heartRate: hr, pace: pace, cadence: cadence, grade: 0,
+                                           verticalOscillation: vo, altitude: 101, hrTrust: 1,
+                                           deltaTime: 1)
+            let onLowPod = Workout.Moment(heartRate: hr, pace: pace, cadence: cadence, grade: 0,
+                                          verticalOscillation: vo - 2, altitude: 101, hrTrust: 1,
+                                          deltaTime: 1)
+            XCTAssertEqual(lowPod.effortClass(for: onLowPod), typical.effortClass(for: onTypical))
+        }
+    }
+
+    // A flat jog-walk on a low-reading pod read Hard against the absolute anchors; read against
+    // the runner's own median it is Easy
+    func testLowPodJogWalkReadsEasy() throws {
+        let lowPod = try TrueEffortScore(history: [Workout(
+            moments: stretchWorkout(voOffset: -2), startDate: Date(timeIntervalSince1970: 0))])
+        let jogWalk = Workout.Moment(heartRate: 135, pace: 8.5, cadence: 138, grade: 0,
+                                     verticalOscillation: 6.0, altitude: 101, hrTrust: 1,
+                                     deltaTime: 1)
+        XCTAssertEqual(lowPod.effortClass(for: jogWalk), .easy)
+    }
+
+    // A model saved before 1.9.0 has no shift and decodes with the raw reading
+    func testBaselineDecodesWithoutVerticalOscillationShift() throws {
+        let baseline = try XCTUnwrap(establishedModel().baseline)
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(
+            with: JSONEncoder().encode(baseline)) as? [String: Any])
+        json.removeValue(forKey: "verticalOscillationShift")
+        let decoded = try JSONDecoder().decode(
+            TESBaseline.self, from: JSONSerialization.data(withJSONObject: json))
+        XCTAssertNil(decoded.verticalOscillationShift)
+        XCTAssertEqual(decoded.coefficients, baseline.coefficients)
     }
 
     // The masking cases still classify Hard with a baseline, at full and zero trust
@@ -861,7 +999,7 @@ final class TrueEffortScoreTests: XCTestCase {
         XCTAssertEqual(walk.currentEffort, .recovery)
         let walked = try XCTUnwrap(walk.finalize())
         XCTAssertEqual(walked.effortDistribution[.recovery] ?? 0, 1.0, accuracy: 1e-9)
-        XCTAssertEqual(walked.adjusted, 6.6667, accuracy: 1e-4)
+        XCTAssertEqual(walked.adjusted, 1.6667, accuracy: 1e-4)
 
         var run = TrueEffortScore()
         recordBlocks(&run, [(1800, 131, 6.6, 164, 0, 8.7)])
@@ -895,7 +1033,7 @@ final class TrueEffortScoreTests: XCTestCase {
         XCTAssertEqual(result.effortDistribution[.recovery] ?? 0, 0.8015, accuracy: 1e-4)
         XCTAssertEqual(result.effortDistribution[.easy] ?? 0, 0.1985, accuracy: 1e-4)
         XCTAssertNil(result.effortDistribution[.hard])
-        XCTAssertEqual(result.adjusted, 17.3720, accuracy: 1e-4)
+        XCTAssertEqual(result.adjusted, 9.3258, accuracy: 1e-4)
     }
 
     // Time per category is the share of active time in seconds, and the parts sum to the whole
@@ -986,9 +1124,35 @@ final class TrueEffortScoreTests: XCTestCase {
         let w = score(walked), j = score(jogged)
         XCTAssertEqual(j.adjusted, 76.3598, accuracy: 1e-4)
         XCTAssertEqual(w.transitionLoad, 63)
-        XCTAssertEqual(w.raw, 47.4444, accuracy: 1e-4)
-        XCTAssertEqual(w.adjusted, 70.6285, accuracy: 1e-4)
+        XCTAssertEqual(w.raw, 44.7778, accuracy: 1e-4)
+        XCTAssertEqual(w.adjusted, 67.0129, accuracy: 1e-4)
         XCTAssertLessThan(w.raw, j.raw)
+    }
+
+    // A running descent reads no lower than its vertical speed: 500 m/h for Tempo, 700 for Hard
+    func testRunningDescentFloorReadsVerticalSpeed() {
+        let floor = { (grade: Double, pace: Double) in
+            TrueEffortScore.runningDescentFloor(for: self.moment(
+                heartRate: 120, pace: pace, cadence: 158, grade: grade))
+        }
+        XCTAssertNil(floor(-3, 7.0), "about 260 m/h")
+        XCTAssertNil(floor(4, 7.0), "a climb sets no floor")
+        XCTAssertEqual(floor(-6, 7.0), .tempo, "about 510 m/h")
+        XCTAssertEqual(floor(-10, 7.5), .hard, "800 m/h")
+    }
+
+    // A slow, steep descent read Easy, the same as flat ground, because the anchors hold only
+    // fast descents; the floor lifts it, and a flat jog at the same pace is untouched
+    func testSlowSteepDescentReadsHard() {
+        let tes = TrueEffortScore()
+        let descent = Workout.Moment(heartRate: 118, pace: 7.5, cadence: 155, grade: -10,
+                                     verticalOscillation: 8.5, altitude: 100, hrTrust: 1,
+                                     deltaTime: 1)
+        let flat = Workout.Moment(heartRate: 118, pace: 7.5, cadence: 155, grade: 0,
+                                  verticalOscillation: 8.5, altitude: 100, hrTrust: 1,
+                                  deltaTime: 1)
+        XCTAssertEqual(tes.effortClass(for: descent), .hard)
+        XCTAssertEqual(tes.effortClass(for: flat), .easy)
     }
 
     // The paper's downhill example runs at 157 spm and 5.1 min/km, so the gate leaves it alone
